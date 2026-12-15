@@ -4,7 +4,7 @@ import path from "node:path";
 import { quote } from "shell-quote";
 import { git } from "../core/exec.js";
 import { FOCUS_ENV } from "../core/focus.js";
-import { exitCode, failedRuns, fanOut, mapRepos, report, type Job } from "../core/fanout.js";
+import { exitCode, failedRuns, fanOut, mapRepos, report, runJob, type Job } from "../core/fanout.js";
 import { needsAttention, repoState, repoStates, type RepoWithState } from "../core/repo-state.js";
 import { fail, pc, print, repoCount } from "../core/term.js";
 import type { Repo, Workspace } from "../core/workspace.js";
@@ -69,16 +69,16 @@ const quiet =
   async (ctx) => {
     const machine = ctx.args.some((a) => MACHINE_FORMATS.some((f) => a === f || a.startsWith(`${f}=`)));
     const { jobs: planned, precise } = plan(ctx);
-    let jobs = planned;
+    const color = process.stdout.isTTY && !machine;
+    const checkFirst = skipClean && !precise && !machine;
 
-    if (skipClean && !precise && !machine) {
-      const states = await repoStates(planned.map(([repo]) => repo));
-      jobs = planned.filter((_, i) => needsAttention(states[i]!.state));
-    }
-    if (process.stdout.isTTY && !machine) jobs = jobs.map(([repo, args]) => [repo, ["-c", "color.ui=always", ...args]]);
-
-    const runs = await fanOut(jobs);
-    if (!machine) return report(runs, { quietLabel: "clean repo(s) hidden", quietCount: planned.length - jobs.length });
+    // Each repo checks its own state and, when it has something to show, runs right away.
+    const results = await mapRepos(planned, async ([repo, args]) => {
+      if (checkFirst && !needsAttention(await repoState(repo))) return undefined;
+      return runJob([repo, color ? ["-c", "color.ui=always", ...args] : args]);
+    });
+    const runs = results.filter((run) => !!run);
+    if (!machine) return report(runs, { quietLabel: "clean repo(s) hidden", quietCount: planned.length - runs.length });
 
     for (const run of runs) {
       for (const line of run.output.split("\n").filter(Boolean)) print(`${run.repo.relPath}: ${line}`);

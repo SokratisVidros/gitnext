@@ -15,6 +15,7 @@
   },
   "scripts": {
     "build": "bun build src/cli.ts --target=node --minify --outfile=dist/cli.js",
+    "build:bin": "scripts/build-binaries.sh",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"

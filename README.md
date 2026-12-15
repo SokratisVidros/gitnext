@@ -24,6 +24,8 @@ exec $SHELL           # once, so ~/.local/bin comes first on PATH
 
 Requirements: macOS or Linux, git, and Node ≥ 20 or Bun.
 
+Standalone binaries for macOS and Linux need neither. They are not published yet; build them with `bun run build:bin` and run `release/gitnext-<platform> init`. `init` copies the binary to `~/.gitnext/bin`, so the original can be deleted afterwards.
+
 ## What happens across repos
 
 ```mermaid
@@ -165,7 +167,7 @@ src/
 │   ├── templates.ts       what agents are told (pure functions of the workspace)
 │   └── index.ts           which files get it; managed blocks keep user content
 ├── setup/                 what gitnext writes to disk
-│   ├── install.ts         runtime copy, the shell proxy template, PATH setup, uninstall
+│   ├── install.ts         runtime copy (JS bundle or compiled binary), the shell proxy template, PATH setup, uninstall
 │   └── sync.ts            discover → infer → .gitnext.yaml → agent files, and its inverse
 └── commands/              one file per CLI command: thin orchestration and output
 ```
@@ -178,4 +180,7 @@ Bun is the toolchain. The shipped code uses only Node APIs, so the same bundle r
 bun install
 bun run test      # vitest on Node; each run uses a temporary HOME and fixture repos
 bun run build     # bun build → dist/cli.js, one self-contained ESM file for Node or Bun
+bun run build:bin # standalone binaries for macOS and Linux (x64/arm64, glibc/musl) + SHA256SUMS in release/
 ```
+
+The binaries embed the Bun runtime, so they are 90–110 MB each. Musl builds need `libstdc++` and `libgcc` on Alpine.

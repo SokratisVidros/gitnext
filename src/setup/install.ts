@@ -23,7 +23,9 @@ const PATH_TAG = "# Added by gitnext";
 const RC_FILES = [".zshrc", ".bashrc"];
 
 const gitnextHome = () => path.join(os.homedir(), ".gitnext");
-export const runtimePath = () => path.join(gitnextHome(), "bin", "gitnext.mjs");
+/** True inside a `bun build --compile` binary, whose entry point lives in its embedded /$bunfs/ filesystem. */
+export const isCompiled = () => !!process.argv[1]?.startsWith("/$bunfs/");
+export const runtimePath = (compiled = isCompiled()) => path.join(gitnextHome(), "bin", compiled ? "gitnext" : "gitnext.mjs");
 export const shell = () => (fs.existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh");
 const tilde = (p: string) => p.replace(os.homedir(), "~");
 
@@ -35,9 +37,20 @@ export function resolveRealBinary(name: Binary): { real: string; fallback: strin
   return { real: (xcrun.exitCode === 0 && xcrun.stdout.trim()) || fallback, fallback };
 }
 
-/** The runtime that ran `init` (node via npx, bun via bunx); falls back to whichever is on PATH. */
-const jsRuntime = (js: string) => `JS=${quote([js])}
-[ -x "$JS" ] || JS=$(command -v node || command -v bun)`;
+/** How the proxies start gitnext: shell lines to run first, then the command to exec. */
+export interface Launch {
+  setup: string[];
+  command: string;
+}
+
+/**
+ * A compiled binary runs itself. A JS bundle runs on the runtime that ran `init` (node via npx, bun via bunx),
+ * falling back to whichever is on PATH.
+ */
+export function launch(compiled = isCompiled(), runtime = runtimePath(compiled), js = process.execPath): Launch {
+  if (compiled) return { setup: [], command: quote([runtime]) };
+  return { setup: [`JS=${quote([js])}`, `[ -x "$JS" ] || JS=$(command -v node || command -v bun)`], command: `"$JS" ${quote([runtime])}` };
+}
 
 const casePattern = (options: Set<string>, withValue = false) =>
   [...options].flatMap((o) => (withValue ? [o, `${o}=*`] : [o])).join("|");
@@ -46,8 +59,9 @@ const casePattern = (options: Set<string>, withValue = false) =>
  * The hot path for every git call on the machine. No forks: inside a repo, outside a workspace, or for a
  * subcommand gitnext doesn't handle, it execs the real binary directly and never starts a JS runtime.
  */
-export function proxyScript(name: Binary, real: string, fallback: string, js = process.execPath, runtime = runtimePath()): string {
+export function proxyScript(name: Binary, real: string, fallback: string, { setup, command } = launch()): string {
   const handled = PROXIED[name] ?? [];
+  const start = [...setup, `${ROOT_ENV}=$d ${realBinaryEnv(name)}=$REAL exec ${command} shim ${name} "$@" ;;`];
   return `#!${shell()}
 ${PROXY_TAG} for ${name}. Regenerate with \`gitnext init\`; bypass with GITNEXT_BYPASS=1.
 REAL=${quote([real])}
@@ -65,8 +79,7 @@ while :; do
         ${casePattern(GLOBALS_WITH_VALUE)}) skip=1 ;;
         -*) ;;
         ${handled.join("|") || "''"})
-          ${jsRuntime(js).replace("\n", "\n          ")}
-          ${ROOT_ENV}=$d ${realBinaryEnv(name)}=$REAL exec "$JS" ${quote([runtime])} shim ${name} "$@" ;;
+          ${start.join("\n          ")}
         *) break ;;
       esac
     done
@@ -78,11 +91,17 @@ done
 `;
 }
 
-const launcherScript = () => `#!/bin/sh
-${PROXY_TAG} launcher
-${jsRuntime(process.execPath)}
-exec "$JS" ${quote([runtimePath()])} "$@"
-`;
+const launcherScript = ({ setup, command }: Launch) => [`#!/bin/sh`, `${PROXY_TAG} launcher`, ...setup, `exec ${command} "$@"`, ""].join("\n");
+
+/** Copies via a temp file and rename, so a running gitnext binary is never overwritten in place. */
+function persist(source: string, target: string): void {
+  if (realpath(source) === realpath(target)) return;
+  const temp = `${target}.${process.pid}.tmp`;
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(source, temp, fs.constants.COPYFILE_FICLONE);
+  fs.chmodSync(temp, 0o755);
+  fs.renameSync(temp, target);
+}
 
 function ensurePathInRcFiles(): string[] {
   return RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => {
@@ -105,28 +124,38 @@ export interface InstallResult {
   proxies: string[];
   rcFiles: string[];
   pathReady: boolean;
+  /** A proxy was just created: shells that already ran `git` keep the real path cached until restarted. */
+  newProxies: boolean;
 }
 
-export function installRuntime(source = fileURLToPath(import.meta.url)): InstallResult {
-  const runtime = runtimePath();
-  if (realpath(source) !== realpath(runtime)) writeText(runtime, fs.readFileSync(source, "utf8"), 0o755);
+/** Persists the running gitnext (binary or JS bundle) to ~/.gitnext/bin and points the proxies at it. */
+export function installRuntime({
+  compiled = isCompiled(),
+  source = compiled ? process.execPath : fileURLToPath(import.meta.url),
+}: { compiled?: boolean; source?: string } = {}): InstallResult {
+  const runtime = runtimePath(compiled);
+  persist(source, runtime);
+  fs.rmSync(runtimePath(!compiled), { force: true });
+  const how = launch(compiled);
 
   const launcher = path.join(proxyDir(), "gitnext");
-  writeText(launcher, launcherScript(), 0o755);
-  const proxies = (Object.keys(PROXIED) as Binary[]).map((name) => {
+  writeText(launcher, launcherScript(how), 0o755);
+  const binaries = Object.keys(PROXIED) as Binary[];
+  const newProxies = binaries.some((name) => !fs.existsSync(path.join(proxyDir(), name)));
+  const proxies = binaries.map((name) => {
     const file = path.join(proxyDir(), name);
     const { real, fallback } = resolveRealBinary(name);
-    writeText(file, proxyScript(name, real, fallback), 0o755);
+    writeText(file, proxyScript(name, real, fallback, how), 0o755);
     return file;
   });
-  return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath() };
+  return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(), newProxies };
 }
 
-export function printInstallSummary({ runtime, proxies, rcFiles, pathReady }: InstallResult): void {
+export function printInstallSummary({ runtime, proxies, rcFiles, pathReady, newProxies }: InstallResult): void {
   p.log.success(`Runtime: ${tilde(runtime)}`);
   p.log.success(`Proxies: ${proxies.map(tilde).join(", ")}`);
   if (rcFiles.length) p.log.info(`Added ${tilde(proxyDir())} to PATH in ${rcFiles.map(tilde).join(", ")}`);
-  if (!pathReady) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so ${tilde(proxyDir())} comes first on PATH.`);
+  if (!pathReady || newProxies) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
 }
 
 export function uninstall(): void {

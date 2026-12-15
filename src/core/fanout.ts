@@ -4,8 +4,8 @@ import { git } from "./exec.js";
 import { banner, pc, print, repoCount } from "./term.js";
 import type { Repo } from "./workspace.js";
 
-/** The one concurrency knob for per-repo work. */
-export const mapRepos = <T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = 8) => pMap(items, fn, { concurrency });
+/** The one concurrency knob for per-repo work. Measured on 31 repos: 8 → 16 saves ~8 ms, more gains nothing. */
+export const mapRepos = <T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = 16) => pMap(items, fn, { concurrency });
 
 export type Job = [repo: Repo, args: string[]];
 
@@ -15,15 +15,12 @@ export interface RepoRun {
   output: string;
 }
 
-export const fanOut = (jobs: Job[], concurrency?: number): Promise<RepoRun[]> =>
-  mapRepos(
-    jobs,
-    async ([repo, args]) => {
-      const { exitCode, output } = await git(repo.absPath, args);
-      return { repo, exitCode, output };
-    },
-    concurrency,
-  );
+export async function runJob([repo, args]: Job): Promise<RepoRun> {
+  const { exitCode, output } = await git(repo.absPath, args);
+  return { repo, exitCode, output };
+}
+
+export const fanOut = (jobs: Job[], concurrency?: number): Promise<RepoRun[]> => mapRepos(jobs, runJob, concurrency);
 
 export const failedRuns = (runs: RepoRun[]) => runs.filter((r) => r.exitCode !== 0);
 export const exitCode = (runs: RepoRun[]) => (failedRuns(runs).length ? 1 : 0);
