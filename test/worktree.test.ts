@@ -5,7 +5,10 @@ import { defaultWorktreeDir, listWorkspaces, worktreeAdd, worktreeRemove } from 
 import { loadWorkspace } from "../src/core/workspace.js";
 import { capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
 
-const add = (root: string, branch: string, dir?: string) => capture(() => worktreeAdd(branch, { dir }, loadWorkspace(root)));
+const add = async (root: string, branch: string, dir?: string) => {
+  const { result } = await capture(() => worktreeAdd(branch, { dir }, loadWorkspace(root)));
+  return { result: result.data.path, report: result };
+};
 
 describe("gitnext worktree", () => {
   it("adds, lists and removes a workspace that mirrors the nested layout", async () => {

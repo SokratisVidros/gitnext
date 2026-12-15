@@ -7,6 +7,7 @@ import { MARKER } from "../core/config.js";
 import { git, gitOk } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import { realpath } from "../core/files.js";
+import type { Item, Report } from "../core/output.js";
 import { hasChanges, repoStates } from "../core/repo-state.js";
 import { table } from "../core/table.js";
 import { fail, pc, plural, print, repoCount } from "../core/term.js";
@@ -37,7 +38,17 @@ async function rollback(created: Created[], target: string, branch: string): Pro
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-export async function worktreeAdd(branch: string, options: { dir?: string; from?: string }, ws: Workspace = requireWorkspace()): Promise<string> {
+export interface WorktreeAddData {
+  path: string;
+  branch: string;
+  repos: (Item & { newBranch: boolean })[];
+}
+
+export async function worktreeAdd(
+  branch: string,
+  options: { dir?: string; from?: string },
+  ws: Workspace = requireWorkspace(),
+): Promise<Report<WorktreeAddData>> {
   if (!ws.scoped.length) fail("No repositories in scope.");
   const target = path.resolve(options.dir ?? defaultWorktreeDir(ws.root, branch));
   if (fs.existsSync(target)) fail(`${target} already exists.`);
@@ -54,10 +65,16 @@ export async function worktreeAdd(branch: string, options: { dir?: string; from?
   if (fs.existsSync(config)) fs.copyFileSync(config, path.join(target, MARKER));
   await syncWorkspace(target);
 
-  p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${repoCount(created.length)}:`);
-  print(created.map((c) => `  ${c.repo.relPath}`).join("\n"));
-  p.log.info(`cd ${target}`);
-  return target;
+  const repos = created.map(({ repo, dir, newBranch }) => ({ name: repo.relPath, path: dir, newBranch }));
+  return {
+    data: { path: target, branch, repos },
+    items: [{ name: branch, path: target }],
+    text: () => {
+      p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${repoCount(repos.length)}:`);
+      print(repos.map((r) => `  ${r.name}`).join("\n"));
+      p.log.info(`cd ${target}`);
+    },
+  };
 }
 
 interface Entry {
@@ -98,11 +115,23 @@ export async function listWorkspaces(ws: Workspace): Promise<Map<string, Worktre
   return groups;
 }
 
-export async function worktreeList(): Promise<void> {
+export interface WorktreeListItem extends Item {
+  branches: string[];
+  repos: number;
+}
+
+export async function worktreeList(): Promise<Report<{ workspaces: WorktreeListItem[] }>> {
   const groups = await listWorkspaces(requireWorkspace());
-  if (!groups.size) return print(pc.dim("No worktree workspaces. Create one with `gitnext worktree add <branch>`."));
-  const rows = [...groups].map(([dir, g]) => [dir, [...g.branches].join(", ") || pc.red("DETACHED"), String(g.repos)]);
-  print(table(["Workspace", "Branch", "Repos"], rows));
+  const workspaces = [...groups].map(([dir, g]) => ({ name: [...g.branches][0] ?? "", path: dir, branches: [...g.branches], repos: g.repos }));
+  return {
+    data: { workspaces },
+    items: workspaces,
+    text: () => {
+      if (!workspaces.length) return print(pc.dim("No worktree workspaces. Create one with `gitnext worktree add <branch>`."));
+      const rows = workspaces.map((w) => [w.path, w.branches.join(", ") || pc.red("DETACHED"), String(w.repos)]);
+      print(table(["Workspace", "Branch", "Repos"], rows));
+    },
+  };
 }
 
 function resolveWorkspaceDir(ws: Workspace, target: string): string {
@@ -113,7 +142,18 @@ function resolveWorkspaceDir(ws: Workspace, target: string): string {
   return dir;
 }
 
-export async function worktreeRemove(target: string, options: { force?: boolean }, ws: Workspace = requireWorkspace()): Promise<void> {
+export interface WorktreeRemoveData {
+  path: string;
+  removed: string[];
+  /** The folder still holds files gitnext did not create. */
+  kept: boolean;
+}
+
+export async function worktreeRemove(
+  target: string,
+  options: { force?: boolean },
+  ws: Workspace = requireWorkspace(),
+): Promise<Report<WorktreeRemoveData>> {
   const dir = resolveWorkspaceDir(ws, target);
   const repos = discoverRepos(dir);
   const notLinked = repos.filter((r) => !r.primary);
@@ -130,6 +170,14 @@ export async function worktreeRemove(target: string, options: { force?: boolean 
   }
   removeWorkspaceFiles(dir);
 
-  if (fs.existsSync(dir)) p.log.warn(`Removed ${plural(repos.length, "worktree")}; ${dir} still has other files, so it was kept.`);
-  else p.log.success(`Removed ${dir} (${plural(repos.length, "worktree")}).`);
+  const data = { path: dir, removed: repos.map((r) => r.relPath), kept: fs.existsSync(dir) };
+  return {
+    data,
+    items: [{ name: path.basename(dir), path: dir }],
+    text: () => {
+      const count = plural(repos.length, "worktree");
+      if (data.kept) p.log.warn(`Removed ${count}; ${dir} still has other files, so it was kept.`);
+      else p.log.success(`Removed ${dir} (${count}).`);
+    },
+  };
 }

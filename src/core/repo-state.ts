@@ -63,11 +63,13 @@ export interface RepoWithState {
 export const repoStates = (repos: Repo[]): Promise<RepoWithState[]> =>
   mapRepos(repos, async (repo) => ({ repo, state: await repoState(repo) }));
 
-export const hasChanges = (s: RepoState) => s.staged + s.unstaged + s.untracked + s.conflicted > 0;
+type Changes = Pick<RepoState, "staged" | "unstaged" | "untracked" | "conflicted"> & { operation?: string | null };
+
+export const hasChanges = (s: Changes) => s.staged + s.unstaged + s.untracked + s.conflicted > 0;
 
 export const needsAttention = (s: RepoState) => hasChanges(s) || s.ahead > 0 || !!s.operation;
 
-export function describeChanges(s: RepoState): string {
+export function describeChanges(s: Changes): string {
   const parts = [
     s.staged && `${s.staged} staged`,
     s.unstaged && `${s.unstaged} modified`,

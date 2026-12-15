@@ -57,7 +57,9 @@ From the root or any group folder, \`git\` runs across every in-scope repository
 
 ## gitnext commands
 
-- \`gitnext tree\`: branch, last commit, ahead/behind and changes for every repository.
+Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one object per line), \`-o name\` or \`-o path\` (one per line). Use \`-o json\` instead of parsing tables. With \`-o\`, errors are \`{"error":{"message","hint"}}\` on stderr and the exit code is non-zero.
+
+- \`gitnext status -o json\`: per repository its branch, head commit, upstream, ahead/behind, change counts, in-progress merge or rebase, focus and dependencies, plus the merge order. This is the structured view; \`git status\` is the human one.
 - \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
 - \`gitnext worktree add <branch>\`: a parallel copy of the in-scope repositories on one branch (\`list\`, \`remove\`).
 - \`gitnext sync\`: re-discover repositories and regenerate this file.
@@ -75,7 +77,7 @@ description: Use when inspecting, committing, branching or pushing changes that 
 
 This workspace holds ${ws.repos.length} repositories. Run git from the workspace root; gitnext fans each command out.
 
-1. \`gitnext tree\` to see every repository's branch and changes.
+1. \`gitnext status -o json\` to see every repository's branch, changes and dependencies.
 2. \`git switch -c <branch>\` to start the same branch everywhere in scope.
 3. Edit files, then \`git add <repo>/<path>\` (or \`git add -A\`).
 4. \`git commit -m "<message>"\` commits each repository with staged changes. If a hook fails, rerun the printed \`ACTIVE_REPOS=... git commit\` command.

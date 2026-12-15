@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CLI entry. Proxy calls (`shim`, `git`) load only the shim; everything else loads commander on demand.
-import { GitnextError, pc } from "./core/term.js";
+import { GitnextError, isMachineOutput, pc } from "./core/term.js";
 import { runShim } from "./shim/index.js";
 
 async function main(argv: string[]): Promise<number> {
@@ -9,7 +9,7 @@ async function main(argv: string[]): Promise<number> {
   if (command === "git") return runShim("git", rest);
   const { program } = await import("./program.js");
   await program().parseAsync(argv, { from: "user" });
-  return 0;
+  return Number(process.exitCode ?? 0);
 }
 
 /** A closed pipe (`gitnext git log | head`) is a normal way to stop reading, as with git itself. */
@@ -23,8 +23,12 @@ main(process.argv.slice(2)).then(
   (code) => (process.exitCode = code),
   (error: unknown) => {
     if (!(error instanceof GitnextError)) throw error;
-    console.error(pc.red(`✗ ${error.message}`));
-    if (error.hint) console.error(pc.dim(`  ${error.hint}`));
+    if (isMachineOutput()) {
+      console.error(JSON.stringify({ error: { message: error.message, hint: error.hint ?? null } }));
+    } else {
+      console.error(pc.red(`✗ ${error.message}`));
+      if (error.hint) console.error(pc.dim(`  ${error.hint}`));
+    }
     process.exitCode = 1;
   },
 );

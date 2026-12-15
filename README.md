@@ -126,6 +126,7 @@ repos:
 | `.gitnext-focus` | One repo name, path or folder per line (written by `gitnext focus`) |
 | `ACTIVE_REPOS="api web"` | Overrides the focus for a single command |
 | `GITNEXT_BYPASS=1` | Always run the real git |
+| `GITNEXT_OUTPUT=json` | Default `-o` for every gitnext command |
 
 ## Commands
 
@@ -140,6 +141,25 @@ repos:
 | `gitnext verify` | Preview of cross-repo E2E verification (not implemented yet) |
 | `gitnext uninstall` | Remove the proxies and `~/.gitnext` |
 
+### Output for agents and scripts
+
+Every gitnext command takes `-o` (or `GITNEXT_OUTPUT`):
+
+| `-o` | Prints |
+| --- | --- |
+| `text` | For people (default) |
+| `json` | One JSON document: everything the command knows, raw values, no colors |
+| `jsonl` | One JSON object per repo (or worktree workspace) per line |
+| `name` / `path` | One repo name or absolute path per line |
+
+```sh
+gitnext status -o json | jq '.repos[] | select(.clean | not) | .name'
+cd "$(gitnext wt add feat/login -o path)"
+gitnext focus -o path | xargs -I{} make -C {} test
+```
+
+stdout carries only data. With `-o`, errors are `{"error":{"message","hint"}}` on stderr and the exit code is non-zero. The proxied `git` keeps git's own formats (`--porcelain`, `--format`, `-z`).
+
 Coming in v0.2: `gh pr create` / `merge` across repos with linked PRs, interactive cloning from GitHub, and a local PR inbox.
 
 ## Code map
@@ -149,6 +169,7 @@ src/
 ├── cli.ts                 entry; the proxy path loads only shim/, everything else lazy-loads program.ts
 ├── program.ts             commander wiring for the CLI commands
 ├── core/                  the model everything builds on
+│   ├── output.ts          Report type and -o rendering: text, json, jsonl, name, path
 │   ├── workspace.ts       locate root, discover repos, scope, topological order
 │   ├── focus.ts           focus scope: read (ACTIVE_REPOS or .gitnext-focus), write, match
 │   ├── config.ts          .gitnext.yaml schema (zod) and comment-preserving writes (yaml)

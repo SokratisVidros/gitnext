@@ -10,6 +10,7 @@ import which from "which";
 import { MARKER } from "../core/config.js";
 import { findOnPath, proxyDir, realBinaryEnv, ROOT_ENV, type Binary } from "../core/exec.js";
 import { readText, realpath, writeText } from "../core/files.js";
+import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { GLOBALS_WITH_VALUE, TARGETING_GLOBALS } from "../shim/argv.js";
 import { HANDLERS } from "../shim/handlers.js";
@@ -128,6 +129,8 @@ export interface InstallResult {
   newProxies: boolean;
 }
 
+export type InstallSummary = Pick<InstallResult, "runtime" | "proxies" | "rcFiles"> & { restartShell: boolean };
+
 /** Persists the running gitnext (binary or JS bundle) to ~/.gitnext/bin and points the proxies at it. */
 export function installRuntime({
   compiled = isCompiled(),
@@ -151,19 +154,28 @@ export function installRuntime({
   return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(), newProxies };
 }
 
-export function printInstallSummary({ runtime, proxies, rcFiles, pathReady, newProxies }: InstallResult): void {
+export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }: InstallSummary): void {
   p.log.success(`Runtime: ${tilde(runtime)}`);
   p.log.success(`Proxies: ${proxies.map(tilde).join(", ")}`);
   if (rcFiles.length) p.log.info(`Added ${tilde(proxyDir())} to PATH in ${rcFiles.map(tilde).join(", ")}`);
-  if (!pathReady || newProxies) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
+  if (restartShell) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
 }
 
-export function uninstall(): void {
+export function uninstall(): Report<{ removed: string[]; untouched: string[] }> {
   const removed = ["gitnext", ...Object.keys(PROXIED)]
     .map((name) => path.join(proxyDir(), name))
     .filter((file) => readText(file)?.includes(PROXY_TAG));
   removed.forEach((file) => fs.rmSync(file));
   fs.rmSync(gitnextHome(), { recursive: true, force: true });
-  p.log.success(`Removed ${[...removed, gitnextHome()].map(tilde).join(", ")}`);
-  p.log.info(`The PATH line in ${RC_FILES.join("/")} is left in place; it is harmless without the proxies.`);
+  removed.push(gitnextHome());
+
+  const untouched = RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => readText(file)?.includes(PATH_TAG));
+  return {
+    data: { removed, untouched },
+    items: removed.map((file) => ({ name: path.basename(file), path: file })),
+    text: () => {
+      p.log.success(`Removed ${removed.map(tilde).join(", ")}`);
+      if (untouched.length) p.log.info(`The PATH line in ${untouched.map(tilde).join(", ")} is left in place; it is harmless without the proxies.`);
+    },
+  };
 }

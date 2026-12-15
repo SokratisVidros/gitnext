@@ -1,14 +1,20 @@
 import path from "node:path";
 import * as p from "@clack/prompts";
+import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { locate } from "../core/workspace.js";
-import { installRuntime, printInstallSummary } from "../setup/install.js";
+import { installRuntime, printInstallSummary, type InstallSummary } from "../setup/install.js";
 import { syncWorkspace } from "../setup/sync.js";
-import { printSyncSummary, syncCommand } from "./sync.js";
+import { syncCommand, syncData, syncText, type SyncData } from "./sync.js";
 
 const CLONE_NOTICE = "Interactive cloning arrives in v0.2; clone repos here yourself, then run `gitnext sync`.";
 
-export async function initCommand(options: { clone?: boolean } = {}, cwd = process.cwd()): Promise<void> {
+export interface InitData extends SyncData {
+  /** restartShell: the current shell still resolves `git` to the real binary until it is restarted. */
+  install: InstallSummary;
+}
+
+export async function initCommand(options: { clone?: boolean } = {}, cwd = process.cwd()): Promise<Report<InitData>> {
   const location = locate(cwd);
   if (location.kind === "repo") {
     fail(
@@ -16,14 +22,19 @@ export async function initCommand(options: { clone?: boolean } = {}, cwd = proce
       `cd ${path.dirname(location.root)} && gitnext init`,
     );
   }
-  p.intro(pc.bold("gitnext init"));
-  if (options.clone) p.log.warn(CLONE_NOTICE);
-  printInstallSummary(installRuntime());
-  printSyncSummary(await syncWorkspace(cwd));
-  p.outro(`Workspace ready. Try ${pc.cyan("gitnext tree")}`);
+  const { pathReady, newProxies, ...install } = installRuntime();
+  const sync = syncData(await syncWorkspace(cwd), options.clone ? [CLONE_NOTICE] : []);
+  const data = { ...sync, install: { ...install, restartShell: !pathReady || newProxies } };
+  return {
+    data,
+    items: data.repos,
+    text: () => {
+      p.intro(pc.bold("gitnext init"));
+      printInstallSummary(data.install);
+      syncText(data);
+      p.outro(`Workspace ready. Try ${pc.cyan("gitnext tree")}`);
+    },
+  };
 }
 
-export async function addCommand(): Promise<void> {
-  p.log.warn(CLONE_NOTICE);
-  await syncCommand();
-}
+export const addCommand = () => syncCommand([CLONE_NOTICE]);

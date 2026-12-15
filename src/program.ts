@@ -7,41 +7,64 @@ import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
 import { verifyCommand } from "./commands/verify.js";
 import { worktreeAdd, worktreeList, worktreeRemove } from "./commands/worktree.js";
+import { emit, outputOption, type Format, type Report } from "./core/output.js";
+import { setMachineOutput } from "./core/term.js";
 import { uninstall } from "./setup/install.js";
+
+// Commander hands actions untyped positional arguments followed by the options object.
+type Run = (...args: any[]) => Report | Promise<Report>;
+
+/** Every command takes -o and returns a Report; this is the one place that renders it. */
+function reporting(cmd: Command, run: Run): Command {
+  return cmd.addOption(outputOption()).action(async (...args: unknown[]) => {
+    const { output } = (args.pop() as Command).opts<{ output: Format }>();
+    setMachineOutput(output !== "text");
+    process.exitCode = emit(await run(...args), output);
+  });
+}
 
 export function program(): Command {
   const cli = new Command("gitnext").version(pkg.version).description(pkg.description);
 
-  cli
-    .command("init")
-    .description("Install the git proxy and set up this folder as a workspace")
-    .option("--clone", "pick GitHub repos to clone (v0.2)")
-    .option("--no-prompt", "never prompt")
-    .action((options) => initCommand(options));
-  cli.command("add").description("Clone more repos into the workspace (v0.2)").action(addCommand);
-  cli.command("sync").description("Re-discover repositories and regenerate agent config files").action(syncCommand);
-  cli.command("tree").alias("status").description("Branch, commit, upstream and changes for every repository").action(treeCommand);
-  cli
-    .command("focus [targets...]")
-    .description("Limit git fan-out and agent edits to some repositories or folders")
-    .option("--clear", "remove the focus")
-    .option("--reset", "alias for --clear")
-    .action(focusCommand);
+  reporting(
+    cli
+      .command("init")
+      .description("Install the git proxy and set up this folder as a workspace")
+      .option("--clone", "pick GitHub repos to clone (v0.2)"),
+    (options) => initCommand(options),
+  );
+  reporting(cli.command("add").description("Clone more repos into the workspace (v0.2)"), () => addCommand());
+  reporting(cli.command("sync").description("Re-discover repositories and regenerate agent config files"), () => syncCommand());
+  reporting(cli.command("tree").alias("status").description("Branch, commit, upstream and changes for every repository"), treeCommand);
+  reporting(
+    cli
+      .command("focus [targets...]")
+      .description("Limit git fan-out and agent edits to some repositories or folders")
+      .option("--clear", "remove the focus")
+      .option("--reset", "alias for --clear"),
+    focusCommand,
+  );
 
   const wt = cli.command("worktree").alias("wt").description("Parallel multi-repo workspaces on one branch");
-  wt.command("add <branch>")
-    .option("--dir <path>", "target folder (default: ../<workspace>--<branch>)")
-    .option("--from <ref>", "base ref for a new branch")
-    .action(async (branch, options) => {
-      await worktreeAdd(branch, options);
-    });
-  wt.command("list").action(worktreeList);
-  wt.command("remove <branch-or-path>")
-    .option("--force", "remove even with uncommitted changes")
-    .action((target, options) => worktreeRemove(target, options));
+  reporting(
+    wt
+      .command("add <branch>")
+      .description("Create a linked worktree of every in-scope repository on <branch>")
+      .option("--dir <path>", "target folder (default: ../<workspace>--<branch>)")
+      .option("--from <ref>", "base ref for a new branch"),
+    (branch, options) => worktreeAdd(branch, options),
+  );
+  reporting(wt.command("list").description("Worktree workspaces created from this workspace"), worktreeList);
+  reporting(
+    wt
+      .command("remove <branch-or-path>")
+      .description("Remove a worktree workspace")
+      .option("--force", "remove even with uncommitted changes"),
+    (target, options) => worktreeRemove(target, options),
+  );
 
-  cli.command("verify").description("Preview of cross-repo E2E verification").action(verifyCommand);
+  reporting(cli.command("verify").description("Preview of cross-repo E2E verification"), verifyCommand);
   cli.command("git [args...]").description("Run git across the workspace (what the git proxy calls)");
-  cli.command("uninstall").description("Remove the proxies and ~/.gitnext").action(uninstall);
+  reporting(cli.command("uninstall").description("Remove the proxies and ~/.gitnext"), uninstall);
   return cli;
 }
