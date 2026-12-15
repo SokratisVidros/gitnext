@@ -5,6 +5,7 @@ import { focusCommand } from "./commands/focus.js";
 import { addCommand, initCommand } from "./commands/init.js";
 import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
+import { updateCommand } from "./commands/update.js";
 import { verifyCommand } from "./commands/verify.js";
 import { worktreeAdd, worktreeList, worktreeRemove } from "./commands/worktree.js";
 import { emit, outputOption, type Format, type Report } from "./core/output.js";
@@ -36,6 +37,13 @@ export function program(): Command {
   reporting(cli.command("add").description("Clone more repos into the workspace (v0.2)"), () => addCommand());
   reporting(cli.command("sync").description("Re-discover repositories and regenerate agent config files"), () => syncCommand());
   reporting(cli.command("tree").alias("status").description("Branch, commit, upstream and changes for every repository"), treeCommand);
+  reporting(
+    cli
+      .command("update")
+      .description("Rebase each in-scope repository onto its base branch; skips dirty repos, aborts conflicts")
+      .option("--no-fetch", "use the base branch as already fetched"),
+    updateCommand,
+  );
   reporting(
     cli
       .command("focus [targets...]")
