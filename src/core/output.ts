@@ -9,7 +9,6 @@ export type Format = (typeof FORMATS)[number];
 export const outputOption = () =>
   new Option("-o, --output <format>", "text for people; json, jsonl, name or path for agents and scripts")
     .choices(FORMATS)
-    .default("text")
     .env("GITNEXT_OUTPUT");
 
 /** One entry of -o jsonl; `name` and `path` are what -o name and -o path print. */

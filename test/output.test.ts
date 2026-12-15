@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setMachineOutput } from "../src/core/term.js";
-import { program } from "../src/program.js";
+import { program, runProgram } from "../src/program.js";
 import { makeRepo, makeWorkspace, tempDir, write } from "./helpers.js";
 
 const cwd = process.cwd();
@@ -37,6 +37,34 @@ async function json<T = Record<string, any>>(dir: string, ...args: string[]): Pr
 }
 
 const lines = async (dir: string, ...args: string[]) => (await gitnext(dir, ...args)).trim().split("\n");
+
+describe("-o placement and usage errors", () => {
+  it("accepts -o before the command name", async () => {
+    const root = makeWorkspace(["api"]);
+    process.chdir(root);
+    let out = "";
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => ((out += String(chunk)), true));
+    try {
+      expect(await runProgram(["-o", "json", "status"])).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(JSON.parse(out).repos[0].name).toBe("api");
+  });
+
+  it("turns commander's own errors into GitnextErrors when -o asks for machine output", async () => {
+    const root = makeWorkspace(["api"]);
+    process.chdir(root);
+    await expect(runProgram(["status", "-o", "yaml"])).rejects.toThrow("argument 'yaml' is invalid");
+    await expect(runProgram(["wt", "add", "--output=json"])).rejects.toThrow("missing required argument 'branch'");
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      expect(await runProgram(["wt", "add"])).toBe(1);
+    } finally {
+      stderr.mockRestore();
+    }
+  });
+});
 
 describe("-o json on every command", () => {
   it("status reports raw per-repo state, focus and merge order", async () => {

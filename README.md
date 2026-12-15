@@ -82,7 +82,7 @@ gitnext worktree list
 gitnext worktree remove feat/payments
 ```
 
-New branches start from each repo's base branch (`origin/main` unless `base_branch` says otherwise) and don't track it, so the first `git push` creates `origin/feat/payments`. Each repo's `setup` command (say `pnpm install`) then runs in its new worktree; pass `--no-setup` to skip it.
+New branches start from each repo's freshly fetched base branch (`origin/main` unless `base_branch` says otherwise; `--no-fetch` skips the fetch) and don't track it, so the first `git push` creates `origin/feat/payments`. Each repo's `setup` command (say `pnpm install`) then runs in its new worktree; pass `--no-setup` to skip it.
 
 ### What each git command does at the workspace root
 
@@ -139,7 +139,7 @@ repos:
 | `gitnext init` | Install the proxy, discover repos, infer dependencies, write agent files |
 | `gitnext sync` | Re-discover repos and regenerate everything |
 | `gitnext tree` (`status`) | Branch, last commit, ahead/behind and changes per repo |
-| `gitnext update` | Fetch and rebase each in-scope repo onto its base branch; skips dirty repos, aborts a conflicting rebase in that repo only |
+| `gitnext update` | Fetch and rebase each in-scope repo onto its base branch; skips dirty repos, aborts a conflicting rebase in that repo only. Already-pushed branches then need `git push --force-with-lease` |
 | `gitnext prune [--gone] [--fetch] [--yes]` | Local branches merged into each repo's base branch; a preview unless `--yes`. Never the current, base or checked-out branches |
 | `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace |
 | `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch |

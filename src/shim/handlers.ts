@@ -62,6 +62,8 @@ const broadcast: Handler = async (ctx) => {
 };
 
 const MACHINE_FORMATS = ["--porcelain", "-s", "--short", "-z"];
+/** `-z` alone or inside a short-flag cluster such as `-sz`. */
+const NUL_SEPARATED = /^-[a-zA-Z]*z[a-zA-Z]*$/;
 
 /** Shows only repos with something to say; machine formats get a `relPath: ` prefix instead of banners. */
 const quiet =
@@ -69,6 +71,12 @@ const quiet =
   async (ctx) => {
     const machine = ctx.args.some((a) => MACHINE_FORMATS.some((f) => a === f || a.startsWith(`${f}=`)));
     const { jobs: planned, precise } = plan(ctx);
+    if (planned.length > 1 && ctx.args.some((a) => NUL_SEPARATED.test(a))) {
+      fail(
+        `\`git ${ctx.command} -z\` output can't be combined across ${repoCount(planned.length)} without losing which repository each path is in.`,
+        "Run it inside one repository, use --porcelain (each line gets the repo path), or `gitnext status -o json`.",
+      );
+    }
     const color = process.stdout.isTTY && !machine;
     const checkFirst = skipClean && !precise && !machine;
 

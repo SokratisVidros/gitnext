@@ -1,12 +1,12 @@
 // `gitnext update`: rebase every in-scope repo onto its base branch. Repos are independent; a conflict is
 // aborted in that repo and reported, the others carry on.
-import { missingBase, resolveBase } from "../core/base.js";
+import { fetchBase, missingBase, resolveBase } from "../core/base.js";
 import { git } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import type { Item, Report } from "../core/output.js";
 import { hasChanges, repoState } from "../core/repo-state.js";
 import { table } from "../core/table.js";
-import { pc, print, progress } from "../core/term.js";
+import { pc, print } from "../core/term.js";
 import { requireWorkspace, type Repo } from "../core/workspace.js";
 
 export type UpdateResult = "rebased" | "up-to-date" | "skipped" | "conflict" | "failed";
@@ -42,11 +42,8 @@ async function updateOne(repo: Repo, fetch: boolean): Promise<RepoUpdate> {
 
   const base = await resolveBase(repo);
   if (!base) return done("skipped", { reason: missingBase(repo) });
-  if (fetch && base.ref.startsWith("origin/")) {
-    progress(`fetch ${repo.relPath}: origin ${base.branch}`);
-    const fetched = await git(repo.absPath, ["fetch", "--quiet", "origin", base.branch]);
-    if (fetched.exitCode) return done("failed", { base: base.ref, reason: `fetch failed: ${firstLine(fetched.output)}` });
-  }
+  const fetchError = fetch ? await fetchBase(repo, base) : undefined;
+  if (fetchError) return done("failed", { base: base.ref, reason: fetchError });
 
   const commits = Number((await git(repo.absPath, ["rev-list", "--count", `HEAD..${base.ref}`])).stdout.trim()) || 0;
   if (!commits) return done("up-to-date", { base: base.ref });

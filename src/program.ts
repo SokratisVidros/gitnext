@@ -1,5 +1,5 @@
 // The commander CLI. Loaded lazily so the git proxy's hot path never pays for it.
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { focusCommand } from "./commands/focus.js";
 import { addCommand, initCommand } from "./commands/init.js";
@@ -10,23 +10,53 @@ import { updateCommand } from "./commands/update.js";
 import { verifyCommand } from "./commands/verify.js";
 import { worktreeAdd, worktreeList, worktreeRemove } from "./commands/worktree.js";
 import { emit, outputOption, type Format, type Report } from "./core/output.js";
-import { setMachineOutput } from "./core/term.js";
+import { fail, isMachineOutput, setMachineOutput } from "./core/term.js";
 import { uninstall } from "./setup/install.js";
 
 // Commander hands actions untyped positional arguments followed by the options object.
 type Run = (...args: any[]) => Report | Promise<Report>;
 
-/** Every command takes -o and returns a Report; this is the one place that renders it. */
+/** Every command takes -o (before or after its name) and returns a Report; this is the one place that renders it. */
 function reporting(cmd: Command, run: Run): Command {
   return cmd.addOption(outputOption()).action(async (...args: unknown[]) => {
-    const { output } = (args.pop() as Command).opts<{ output: Format }>();
+    const output: Format = (args.pop() as Command).optsWithGlobals().output ?? "text";
     setMachineOutput(output !== "text");
     process.exitCode = emit(await run(...args), output);
   });
 }
 
+/** The -o value as typed, read before commander parses so its own usage errors can be JSON too. */
+export function requestedFormat(argv: string[]): string {
+  for (const [i, arg] of argv.entries()) {
+    if (arg === "--") break;
+    if (arg === "-o" || arg === "--output") return argv[i + 1] ?? "text";
+    if (arg.startsWith("--output=")) return arg.slice("--output=".length);
+    if (arg.startsWith("-o")) return arg.slice(2);
+  }
+  return process.env.GITNEXT_OUTPUT ?? "text";
+}
+
+/** Parses and runs a gitnext command. Usage errors become GitnextErrors, so with -o they are JSON on stderr. */
+export async function runProgram(argv: string[]): Promise<number> {
+  setMachineOutput(requestedFormat(argv) !== "text");
+  try {
+    await program().parseAsync(argv, { from: "user" });
+  } catch (error) {
+    if (!(error instanceof CommanderError)) throw error;
+    if (error.exitCode === 0) return 0;
+    if (isMachineOutput()) fail(error.message.replace(/^error: /, ""), "Run `gitnext <command> --help`.");
+    return error.exitCode;
+  }
+  return Number(process.exitCode ?? 0);
+}
+
 export function program(): Command {
-  const cli = new Command("gitnext").version(pkg.version).description(pkg.description);
+  const cli = new Command("gitnext")
+    .version(pkg.version)
+    .description(pkg.description)
+    .addOption(outputOption())
+    .exitOverride()
+    .configureOutput({ outputError: (text, write) => (isMachineOutput() ? undefined : write(text)) });
 
   reporting(
     cli
@@ -70,7 +100,8 @@ export function program(): Command {
       .description("Create a linked worktree of every in-scope repository on <branch>")
       .option("--dir <path>", "target folder (default: ../<workspace>--<branch>)")
       .option("--from <ref>", "start point for a new branch (default: each repo's base branch)")
-      .option("--no-setup", "skip each repo's setup command"),
+      .option("--no-setup", "skip each repo's setup command")
+      .option("--no-fetch", "branch from the base as already fetched"),
     (branch, options) => worktreeAdd(branch, options),
   );
   reporting(wt.command("list").description("Worktree workspaces created from this workspace"), worktreeList);

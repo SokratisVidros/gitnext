@@ -7,9 +7,8 @@ async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "shim") return runShim(rest[0] === "gh" ? "gh" : "git", rest.slice(1));
   if (command === "git") return runShim("git", rest);
-  const { program } = await import("./program.js");
-  await program().parseAsync(argv, { from: "user" });
-  return Number(process.exitCode ?? 0);
+  const { runProgram } = await import("./program.js");
+  return runProgram(argv);
 }
 
 /** A closed pipe (`gitnext git log | head`) is a normal way to stop reading, as with git itself. */

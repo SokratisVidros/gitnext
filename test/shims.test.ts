@@ -92,6 +92,14 @@ describe("git shim", () => {
     expect(porcelain.out.trim()).toBe("services/billing/api: ?? todo.txt");
   });
 
+  it("refuses NUL-separated output across repos but allows it inside one", async () => {
+    const root = makeWorkspace(["api", "web"]);
+    write(root, "api/todo.txt", "x");
+    await expect(shim(root, "status", "-z")).rejects.toThrow("can't be combined across 2 repositories");
+    await expect(shim(root, "status", "-sz")).rejects.toThrow("-z");
+    expect((await shim(root, "status", "-z", "--", "api/todo.txt")).out).toBe("api: ?? todo.txt\0\n");
+  });
+
   it("routes git add by path and commits only repos with staged changes", async () => {
     const root = makeWorkspace(["api", "web", "docs"]);
     write(root, "api/a.txt", "a");

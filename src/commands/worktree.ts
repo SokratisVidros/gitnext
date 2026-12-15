@@ -4,7 +4,7 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import slugify from "@sindresorhus/slugify";
 import { MARKER } from "../core/config.js";
-import { resolveBase } from "../core/base.js";
+import { fetchBase, resolveBase } from "../core/base.js";
 import { git, gitOk, shell } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import { realpath } from "../core/files.js";
@@ -78,21 +78,33 @@ async function rollback(created: Created[], target: string, branch: string): Pro
   fs.rmSync(target, { recursive: true, force: true });
 }
 
+/** Fetches each repo's base branch before new branches start from it. Failures only warn. */
+async function fetchBases(repos: Repo[]): Promise<string[]> {
+  const errors = await mapRepos(repos, async (repo) => {
+    const base = await resolveBase(repo);
+    const error = base && (await fetchBase(repo, base));
+    return error && `${repo.relPath}: ${error}; branching from the last fetched ${base.ref}`;
+  });
+  return errors.filter((e): e is string => !!e);
+}
+
 export interface WorktreeAddData {
   path: string;
   branch: string;
+  warnings: string[];
   repos: (Item & { newBranch: boolean; from: string | null; setup: SetupRun | null })[];
 }
 
 export async function worktreeAdd(
   branch: string,
-  options: { dir?: string; from?: string; setup?: boolean },
+  options: { dir?: string; from?: string; setup?: boolean; fetch?: boolean },
   ws: Workspace = requireWorkspace(),
 ): Promise<Report<WorktreeAddData>> {
   if (!ws.scoped.length) fail("No repositories in scope.");
   const target = path.resolve(options.dir ?? defaultWorktreeDir(ws.root, branch));
   if (fs.existsSync(target)) fail(`${target} already exists.`);
 
+  const warnings = options.from || options.fetch === false ? [] : await fetchBases(ws.scoped);
   const created: Created[] = [];
   try {
     for (const repo of ws.scoped) created.push(await addOne(repo, path.join(target, repo.relPath), branch, options.from));
@@ -114,9 +126,10 @@ export async function worktreeAdd(
     setup: setups.get(repo) ?? null,
   }));
   return {
-    data: { path: target, branch, repos },
+    data: { path: target, branch, warnings, repos },
     items: [{ name: branch, path: target }],
     text: () => {
+      warnings.forEach((w) => p.log.warn(w));
       p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${repoCount(repos.length)}:`);
       print(repos.map((r) => `  ${r.name}${r.from ? pc.dim(` from ${r.from}`) : ""}`).join("\n"));
       setupText(repos);
