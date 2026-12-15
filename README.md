@@ -1,48 +1,162 @@
 # gitnext
 
-Turn a folder of nested Git repositories into one virtual monorepo, for you and for AI coding agents.
+Use a folder of separate Git repositories like one monorepo, from your terminal and from AI coding agents, without moving any code.
+
+## The problem
+
+Most real products span many repositories: a web app, a few services, some shared packages. A feature usually touches several of them at once. Your tools assume one repo at a time:
+
+- **Coding agents start blind.** Open Claude Code, Cursor, Codex or Gemini in the parent folder and `git status` fails ("not a git repository"). The agent doesn't know which repos exist or how they depend on each other.
+- **Cross-repo changes are manual and error-prone.** You `cd` into every repo to branch, commit and push, forget one, or end up with half the repos on the wrong branch.
+- **Parallel work means cloning everything again.** Running two agents on two features needs a second copy of every repo.
+
+Merging everything into a real monorepo is expensive and often not your call. gitnext gives the parent folder monorepo ergonomics instead: the same `git` commands, run once at the top, applied to every repo that should see them.
+
+## Install
 
 ```sh
-cd ~/code/acme            # holds apps/web, services/billing/api, packages/shared, ...
-npx gitnext init          # or: bunx gitnext init. Installs the git proxy, writes .gitnext.yaml and agent configs
-git status                # one view across every repo; clean repos are hidden
+cd ~/code/acme        # the folder that contains your repos, nested any way you like
+npx gitnext init      # or: bunx gitnext init
+exec $SHELL           # once, so ~/.local/bin comes first on PATH
 ```
 
-## How it works
+`init` finds every repository up to 5 levels deep and works out how they depend on each other from `package.json`, `go.mod` and `Cargo.toml`. It then writes `.gitnext.yaml` and the agent files, and installs a small `git` proxy in `~/.local/bin`.
 
-`gitnext init` copies itself to `~/.gitnext/bin/gitnext.mjs` and puts a small shell script at `~/.local/bin/git`. That script walks up from the current directory:
+Requirements: macOS or Linux, git, and Node ≥ 20 or Bun.
 
-- finds a `.git` first, or reaches `/`: runs the real git (about 1 ms of overhead; skipping the macOS xcrun stub makes it faster than plain `/usr/bin/git`);
-- finds `.gitnext.yaml` first: starts the JS runtime that ran `init` (Node via `npx`, Bun via `bunx`), and gitnext runs the command across every repo in scope.
+## What happens across repos
 
-Set `GITNEXT_BYPASS=1` to always get the real git. `gitnext git <args>` does the same as the proxy without relying on PATH.
+```mermaid
+flowchart LR
+    cmd["git commit -m 'feat: login'<br/>run at ~/code/acme"] --> proxy["~/.local/bin/git<br/>(tiny shell proxy)"]
+    proxy -- ".git found first<br/>(inside a single repo)" --> real["real git, untouched"]
+    proxy -- ".gitnext.yaml found first<br/>(workspace or group folder)" --> gn["gitnext"]
+    gn --> a["packages/shared<br/>staged → commit ✓"]
+    gn --> b["services/billing/api<br/>staged → commit ✓"]
+    gn -. "nothing staged → skipped" .-> c["apps/web"]
+```
+
+Every `git` call goes through the proxy, which checks only where you are:
+
+1. **Inside a repo, or for a command gitnext doesn't handle** (`rev-parse`, `config`, `show`, …), `git` is plain git. The proxy adds about 1 ms and never starts Node or Bun; on macOS it is even faster than `/usr/bin/git` because it skips Apple's `xcrun` lookup.
+2. **At the workspace root or in a group folder** (like `services/`), gitnext takes over:
+   - It works out which repos are **in scope**: the focus (see below) narrowed to the folder you're in.
+   - It reads each repo's state (branch, staged changes, commits not yet pushed) and runs git **only where it makes sense**.
+   - It checks **guardrails first**: no committing across mismatched branches or during a merge, and no wiping changes in every repo by accident.
+   - It prints **one combined report**: repos with output under a `=== REPO: <path> ===` banner, a count of clean repos it hid, and the list of repos that failed.
+
+## Usage
+
+A feature that spans two repos, from start to pushed:
+
+```sh
+gitnext tree                                   # where is every repo? branch, last commit, ahead/behind, changes
+gitnext focus packages/shared services/billing # optional: limit this session (and your agents) to these repos
+
+git switch -c feat/login                       # same branch in every repo in focus
+# ...edit files, or let your agent do it...
+git status                                     # only repos with changes are shown
+git add -A                                     # stages in every repo; or: git add services/billing/api/src/login.ts
+git commit -m "feat: login"                    # one commit per repo that has staged changes
+git push                                       # pushes only repos with new commits; sets upstream on first push
+```
+
+```text
+$ git status
+=== REPO: services/billing/api ===
+On branch feat/login
+Changes to be committed:
+	modified:   src/login.ts
+
+✓ 2 clean repo(s) hidden
+```
+
+**Work on two features in parallel** without cloning anything again:
+
+```sh
+gitnext worktree add feat/payments   # creates ../acme--feat-payments: the same nested layout,
+cd ../acme--feat-payments            # git worktrees of the in-scope repos, all on feat/payments
+gitnext worktree list
+gitnext worktree remove feat/payments
+```
+
+### What each git command does at the workspace root
+
+| Command | Across repos |
+| --- | --- |
+| `git status`, `git diff` | Shows only repos with changes. `--porcelain` / `-s` prefix each line with the repo path |
+| `git add <repo>/<path>` | Runs in the repo that owns the path. `git add -A` or a folder covers every repo under it |
+| `git commit -m "…"` | Commits each repo that has staged changes. Refuses mismatched branches, a detached HEAD, or an in-progress merge or rebase. If a hook fails partway, prints a retry command for the failed repos |
+| `git push` | Only repos with commits that aren't pushed yet |
+| `git log`, `branch`, `fetch`, `pull`, `switch`, `checkout <branch>` | Every repo in scope |
+| `git reset --hard`, `reset <commit>`, `restore`, `checkout -- .` | Only where a path points; across all repos only with `--all-repos` |
+| anything else | Passed to the real git unchanged |
+
+Need the real git anyway? `GITNEXT_BYPASS=1 git …`. If the proxy isn't first on PATH (some agent shells and GUI editors), use `gitnext git …`.
+
+## Coding agents
+
+`init` and `sync` write context files that every major agent picks up:
+
+| File | Read by |
+| --- | --- |
+| `AGENTS.md` | Codex, Cursor and Windsurf directly; it holds the full rules |
+| `CLAUDE.md`, `GEMINI.md` | Claude Code and Gemini CLI; each just imports `@AGENTS.md` |
+| `.claude/skills/cross-repo-git/SKILL.md` | Claude Code: a step-by-step cross-repo Git workflow |
+| `workspace.code-workspace` | VS Code and Cursor: one window, every repo as a root folder |
+
+The rules list every repo, its dependencies, the merge order (upstream first), the active focus and the git behaviour above. `gitnext focus` rewrites the **Active Focus Scope** section, so agents are told to stay inside it. Anything you write outside the `<!-- gitnext:begin/end -->` block is kept.
+
+## Configuration
+
+Nothing is required. `.gitnext.yaml` marks the workspace root and lets you add dependency edges by hand:
+
+```yaml
+maxDepth: 5
+repos:
+  apps/web:
+    depends_on: [services/billing/api]   # yours to edit
+    inferred: [packages/shared]          # rewritten by `gitnext sync`
+```
+
+| Setting | Effect |
+| --- | --- |
+| `.gitnext-focus` | One repo name, path or folder per line (written by `gitnext focus`) |
+| `ACTIVE_REPOS="api web"` | Overrides the focus for a single command |
+| `GITNEXT_BYPASS=1` | Always run the real git |
 
 ## Commands
 
 | Command | |
 | --- | --- |
-| `gitnext init` | Install the proxy, discover repos, infer dependencies, write agent configs |
-| `gitnext sync` | Re-discover and regenerate everything |
+| `gitnext init` | Install the proxy, discover repos, infer dependencies, write agent files |
+| `gitnext sync` | Re-discover repos and regenerate everything |
 | `gitnext tree` (`status`) | Branch, last commit, ahead/behind and changes per repo |
-| `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace (`ACTIVE_REPOS` overrides) |
-| `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch, same nested layout |
-| `gitnext verify` | Preview only |
+| `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace |
+| `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch |
+| `gitnext git <args>` | Workspace git without relying on the PATH proxy |
+| `gitnext verify` | Preview of cross-repo E2E verification (not implemented yet) |
 | `gitnext uninstall` | Remove the proxies and `~/.gitnext` |
+
+Coming in v0.2: `gh pr create` / `merge` across repos with linked PRs, interactive cloning from GitHub, and a local PR inbox.
 
 ## Code map
 
 ```
 src/
-├── cli.ts                 commander wiring; `shim`/`git` skip commander entirely
-├── core/                  the model every command builds on
-│   ├── workspace.ts       locate root, discover repos, focus scope, topological order
+├── cli.ts                 entry; the proxy path loads only shim/, everything else lazy-loads program.ts
+├── program.ts             commander wiring for the CLI commands
+├── core/                  the model everything builds on
+│   ├── workspace.ts       locate root, discover repos, scope, topological order
+│   ├── focus.ts           focus scope: read (ACTIVE_REPOS or .gitnext-focus), write, match
 │   ├── config.ts          .gitnext.yaml schema (zod) and comment-preserving writes (yaml)
 │   ├── deps.ts            npm / Go / Cargo readers → inferred depends_on
 │   ├── repo-state.ts      one `git status --porcelain=v2` → branch, ahead/behind, change counts
-│   ├── fanout.ts          run git in many repos, print per-repo results, summarize failures
+│   ├── fanout.ts          mapRepos, run git in many repos, per-repo report, exit codes
 │   ├── exec.ts            the only process spawner; always the real git, never the proxy
-│   ├── files.ts           read/write helpers
-│   └── term.ts            errors, colors, tables
+│   ├── files.ts           read/parse/write helpers
+│   ├── term.ts            errors, colors, banners
+│   └── table.ts           aligned tables (kept off the proxy path)
 ├── shim/                  workspace-mode git
 │   ├── index.ts           pass-through vs fan-out decision
 │   ├── argv.ts            parse git argv, route path arguments to owning repos
@@ -50,14 +164,15 @@ src/
 ├── harness/               agent config files
 │   ├── templates.ts       what agents are told (pure functions of the workspace)
 │   └── index.ts           which files get it; managed blocks keep user content
-└── commands/              one file per CLI command, thin orchestration over core/
+├── setup/                 what gitnext writes to disk
+│   ├── install.ts         runtime copy, the shell proxy template, PATH setup, uninstall
+│   └── sync.ts            discover → infer → .gitnext.yaml → agent files, and its inverse
+└── commands/              one file per CLI command: thin orchestration and output
 ```
-
-`AGENTS.md` holds the generated rules (read directly by Codex, Cursor and Windsurf); `CLAUDE.md` and `GEMINI.md` import it with `@AGENTS.md`. All three keep anything you write outside the `<!-- gitnext:begin/end -->` block.
 
 ## Develop
 
-Bun is the toolchain; the shipped code uses only Node APIs, so it runs on Node and Bun alike.
+Bun is the toolchain. The shipped code uses only Node APIs, so the same bundle runs on Node and Bun.
 
 ```sh
 bun install
