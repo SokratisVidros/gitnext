@@ -1,0 +1,90 @@
+// What coding agents are told about the workspace. Pure functions of the workspace model.
+import { inFocus, readFocusFile, safeTopologicalOrder, type Workspace } from "../core/workspace.js";
+
+const code = (s: string) => `\`${s}\``;
+
+function repoTable(ws: Workspace): string {
+  if (!ws.repos.length) return "_No repositories discovered yet. Clone repos into this folder and run `gitnext sync`._";
+  const rows = ws.repos.map((r) => `| ${code(r.relPath)} | ${r.dependsOn.map(code).join(", ") || "—"} |`);
+  return ["| Repository | Depends on |", "| --- | --- |", ...rows].join("\n");
+}
+
+function mergeOrder(ws: Workspace): string {
+  const { order, error } = safeTopologicalOrder(ws.repos);
+  return order ? order.map((r) => code(r.relPath)).join(" → ") : `⚠️ ${error}`;
+}
+
+function focusSection(ws: Workspace): string {
+  const focus = readFocusFile(ws.root);
+  if (!focus.length) return "No focus is set: every repository is in scope.";
+  return [
+    `Focus patterns: ${focus.map(code).join(", ")}`,
+    "",
+    "Only edit files and run Git commands in these repositories:",
+    ...inFocus(ws.repos, focus).map((r) => `- ${code(r.relPath)}`),
+    "",
+    "Treat every other repository as read-only. Run `gitnext focus --clear` only if the user asks.",
+  ].join("\n");
+}
+
+export function renderRules(ws: Workspace): string {
+  return `# gitnext workspace
+
+This folder is a virtual monorepo of ${ws.repos.length} independent Git repositories. The root itself is not a Git repository.
+
+## Repositories
+
+${repoTable(ws)}
+
+Merge order (upstream first): ${mergeOrder(ws)}
+
+## Active Focus Scope
+
+${focusSection(ws)}
+
+## Git across repositories
+
+From the root or any group folder, \`git\` runs across every in-scope repository. Inside a single repository it is plain git.
+
+- \`git status\` / \`git diff\`: only repositories with changes are shown.
+- \`git add <repo>/<path>\`: routed to the repository that owns the path; \`git add -A\` stages in every repository.
+- \`git commit -m "..."\`: commits every repository with staged changes. Refuses when repositories are on different branches or mid-merge/rebase.
+- \`git push\`: pushes only repositories with unpushed commits.
+- \`git log | branch | fetch | pull | switch | checkout <branch>\`: run in every repository.
+- \`reset --hard\`, \`restore\` and \`checkout -- <path>\` only run where a path points; across all repositories they need \`--all-repos\`.
+- If \`git\` on PATH is not the gitnext proxy, use \`gitnext git <args>\`.
+
+## gitnext commands
+
+- \`gitnext tree\`: branch, last commit, ahead/behind and changes for every repository.
+- \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
+- \`gitnext worktree add <branch>\`: a parallel copy of the in-scope repositories on one branch (\`list\`, \`remove\`).
+- \`gitnext sync\`: re-discover repositories and regenerate this file.
+- \`gitnext verify\`: preview only; cross-repo E2E verification is not implemented yet.
+`;
+}
+
+export function renderSkill(ws: Workspace): string {
+  return `---
+name: cross-repo-git
+description: Use when inspecting, committing, branching or pushing changes that span several repositories in this gitnext workspace.
+---
+
+# Cross-repo Git in a gitnext workspace
+
+This workspace holds ${ws.repos.length} repositories. Run git from the workspace root; gitnext fans each command out.
+
+1. \`gitnext tree\` to see every repository's branch and changes.
+2. \`git switch -c <branch>\` to start the same branch everywhere in scope.
+3. Edit files, then \`git add <repo>/<path>\` (or \`git add -A\`).
+4. \`git commit -m "<message>"\` commits each repository with staged changes. If a hook fails, rerun the printed \`ACTIVE_REPOS=... git commit\` command.
+5. \`git push\` pushes only repositories that have new commits.
+
+Respect the Active Focus Scope in AGENTS.md: never edit or commit outside it.
+`;
+}
+
+export function renderCodeWorkspace(ws: Workspace): string {
+  const folders = [{ name: "workspace", path: "." }, ...ws.repos.map((r) => ({ name: r.relPath, path: r.relPath }))];
+  return `${JSON.stringify({ folders, settings: { "git.autoRepositoryDetection": "subFolders" } }, null, 2)}\n`;
+}

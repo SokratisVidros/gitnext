@@ -1,0 +1,114 @@
+// Parse a git command line and route path arguments to the repos that own them.
+import fs from "node:fs";
+import path from "node:path";
+import { isWithin } from "../core/files.js";
+import { fail } from "../core/term.js";
+import type { Repo } from "../core/workspace.js";
+
+export interface GitArgv {
+  /** Options before the subcommand, e.g. `-c key=value`, `--no-pager`. */
+  globals: string[];
+  command?: string;
+  args: string[];
+}
+
+/** These point git at one specific repository, so gitnext must step aside. */
+const TARGETING_GLOBALS = new Set(["-C", "--git-dir", "--work-tree"]);
+const GLOBALS_WITH_VALUE = new Set(["-c", "--namespace", "--config-env", "--super-prefix"]);
+
+export function parseGitArgv(argv: string[]): GitArgv | "bypass" {
+  const globals: string[] = [];
+  let i = 0;
+  for (; i < argv.length && argv[i]!.startsWith("-"); i++) {
+    const arg = argv[i]!;
+    if (TARGETING_GLOBALS.has(arg.split("=")[0]!)) return "bypass";
+    globals.push(arg);
+    if (GLOBALS_WITH_VALUE.has(arg)) globals.push(argv[++i] ?? "");
+  }
+  return { globals, command: argv[i], args: argv.slice(i + 1) };
+}
+
+/** Removes gitnext-only flags so git never sees them. */
+export function takeFlag(args: string[], flag: string): boolean {
+  const index = args.indexOf(flag);
+  if (index !== -1) args.splice(index, 1);
+  return index !== -1;
+}
+
+/** Commands whose arguments may be paths. Others (switch, branch, log, fetch...) never route. */
+const PATH_COMMANDS = new Set(["add", "status", "diff", "restore", "reset", "checkout", "commit"]);
+/** `checkout docs` is far more likely a branch than a folder, so checkout routes only after `--`. */
+const PATHS_ONLY_AFTER_SEPARATOR = new Set(["checkout"]);
+const SHORT_VALUE_FLAGS: Record<string, string> = { commit: "mFCct", restore: "s" };
+const LONG_VALUE_FLAGS = new Set(["--message", "--file", "--author", "--date", "--reuse-message", "--reedit-message",
+  "--fixup", "--squash", "--template", "--trailer", "--cleanup", "--source", "--pathspec-from-file"]);
+
+/** Whether `arg` consumes the next argument as its value (`-m msg`, `-am msg`, `--author x`). */
+function takesValue(command: string, arg: string): boolean {
+  if (arg.startsWith("--")) return LONG_VALUE_FLAGS.has(arg);
+  const letters = arg.slice(1);
+  const valueAt = [...letters].findIndex((c) => SHORT_VALUE_FLAGS[command]?.includes(c));
+  return valueAt !== -1 && valueAt === letters.length - 1;
+}
+
+interface PathTarget {
+  /** True when the argument is a group folder holding several repos rather than a path inside one. */
+  folder: boolean;
+  routes: Array<[Repo, string]>;
+}
+
+function pathTarget(abs: string, repos: Repo[], scoped: Repo[]): PathTarget | undefined {
+  const owner = repos.filter((r) => isWithin(r.absPath, abs)).sort((a, b) => b.absPath.length - a.absPath.length)[0];
+  if (owner) {
+    if (!scoped.includes(owner)) fail(`${owner.relPath} is outside the active focus.`, "Run `gitnext focus` to see the scope.");
+    return { folder: false, routes: [[owner, path.relative(owner.absPath, abs) || "."]] };
+  }
+  const under = scoped.filter((r) => isWithin(abs, r.absPath));
+  return under.length ? { folder: true, routes: under.map((r) => [r, "."]) } : undefined;
+}
+
+/** Before `--`, an argument is a path only if it exists or points inside a repo (e.g. a deleted file). */
+function positionalTarget(command: string, abs: string, repos: Repo[], scoped: Repo[]): PathTarget | undefined {
+  if (PATHS_ONLY_AFTER_SEPARATOR.has(command)) return undefined;
+  const target = pathTarget(abs, repos, scoped);
+  const insideRepo = target && !target.folder && target.routes[0]![1] !== ".";
+  return fs.existsSync(abs) || insideRepo ? target : undefined;
+}
+
+export interface Routing {
+  routes: Map<Repo, string[]>;
+  /** A folder argument covered several repos, so this is effectively a broadcast. */
+  spansFolders: boolean;
+}
+
+/**
+ * Splits `args` per repo when some arguments are paths:
+ * `git add services/api/a.ts web` → api: `add a.ts`, web: `add .`.
+ * Returns undefined when no argument is a path inside the workspace.
+ */
+export function routePaths(command: string, args: string[], cwd: string, repos: Repo[], scoped: Repo[]): Routing | undefined {
+  if (!PATH_COMMANDS.has(command)) return undefined;
+  const separator = args.indexOf("--");
+  const targets: Array<PathTarget | undefined> = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    const abs = path.resolve(cwd, arg);
+    if (separator !== -1 && i > separator) targets.push(pathTarget(abs, repos, scoped));
+    else if (!arg.startsWith("-")) targets.push(positionalTarget(command, abs, repos, scoped));
+    else {
+      targets.push(undefined);
+      if (takesValue(command, arg)) targets.push(undefined), i++;
+    }
+  }
+
+  const repoSet = new Set(targets.flatMap((t) => t?.routes.map(([repo]) => repo) ?? []));
+  if (!repoSet.size) return undefined;
+  const routes = new Map(
+    [...repoSet].map((repo) => [
+      repo,
+      args.flatMap((arg, i) => targets[i]?.routes.filter(([r]) => r === repo).map(([, inner]) => inner) ?? [arg]),
+    ]),
+  );
+  return { routes, spansFolders: targets.some((t) => t?.folder) };
+}

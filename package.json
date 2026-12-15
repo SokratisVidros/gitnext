@@ -1,0 +1,45 @@
+{
+  "name": "gitnext",
+  "version": "0.1.0",
+  "description": "Turn a folder of nested Git repositories into a virtual monorepo for humans and AI coding agents",
+  "type": "module",
+  "bin": {
+    "gitnext": "./dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@clack/prompts": "^1.9.0",
+    "@sindresorhus/slugify": "^4.0.1",
+    "cli-table3": "^0.6.5",
+    "commander": "^15.1.0",
+    "execa": "^10.2.1",
+    "p-map": "^7.1.2",
+    "picocolors": "^1.1.1",
+    "shell-quote": "^1.12.0",
+    "smol-toml": "^1.9.1",
+    "tinyglobby": "^0.2.17",
+    "which": "^7.0.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/shell-quote": "^1.7.5",
+    "@types/which": "^3.0.5",
+    "tempy": "^3.2.0",
+    "tsup": "^9.0.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

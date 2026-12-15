@@ -1,0 +1,52 @@
+// Small filesystem helpers shared by config, harness, and installer writers.
+import fs from "node:fs";
+import path from "node:path";
+
+export function readText(file: string): string | undefined {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+export function readJson<T = Record<string, unknown>>(file: string): T | undefined {
+  const text = readText(file);
+  if (text === undefined) return undefined;
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Writes only when content changed; returns whether the file was written. */
+export function writeText(file: string, content: string, mode?: number): boolean {
+  if (readText(file) === content) return false;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, content, { mode });
+  if (mode !== undefined) fs.chmodSync(file, mode);
+  return true;
+}
+
+export const isWithin = (parent: string, child: string) => {
+  const rel = path.relative(parent, child);
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+export function realpath(p: string): string {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return path.resolve(p);
+  }
+}
+
+/** Removes empty directories bottom-up below (and including) `dir`. */
+export function pruneEmptyDirs(dir: string): void {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) pruneEmptyDirs(path.join(dir, entry.name));
+  }
+  if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
+}
