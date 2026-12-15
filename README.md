@@ -53,7 +53,7 @@ src/
 └── commands/              one file per CLI command, thin orchestration over core/
 ```
 
-Generated `AGENTS.md`, `CLAUDE.md`, `GEMINI.md` and `.windsurfrules` keep anything you write outside the `<!-- gitnext:begin/end -->` block.
+Generated `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` keep anything you write outside the `<!-- gitnext:begin/end -->` block.
 
 ## Develop
 

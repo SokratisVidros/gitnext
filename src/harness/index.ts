@@ -18,11 +18,15 @@ export const HARNESS_TARGETS: Target[] = [
   { path: "AGENTS.md", mode: "block", render: renderRules },
   { path: "CLAUDE.md", mode: "block", render: renderRules },
   { path: "GEMINI.md", mode: "block", render: renderRules },
-  { path: ".windsurfrules", mode: "block", render: renderRules },
   {
     path: ".cursor/rules/gitnext.mdc",
     mode: "file",
     render: (ws) => frontmatter({ description: "gitnext multi-repo workspace rules", alwaysApply: true }, renderRules(ws)),
+  },
+  {
+    path: ".windsurf/rules/gitnext.md",
+    mode: "file",
+    render: (ws) => frontmatter({ trigger: "always_on" }, renderRules(ws)),
   },
   { path: ".claude/skills/cross-repo-git/SKILL.md", mode: "file", render: renderSkill },
   { path: "workspace.code-workspace", mode: "file", render: renderCodeWorkspace },
