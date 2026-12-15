@@ -82,6 +82,8 @@ gitnext worktree list
 gitnext worktree remove feat/payments
 ```
 
+New branches start from each repo's base branch (`origin/main` unless `base_branch` says otherwise) and don't track it, so the first `git push` creates `origin/feat/payments`. Each repo's `setup` command (say `pnpm install`) then runs in its new worktree; pass `--no-setup` to skip it.
+
 ### What each git command does at the workspace root
 
 | Command | Across repos |
@@ -119,6 +121,8 @@ repos:
   apps/web:
     depends_on: [services/billing/api]   # yours to edit
     inferred: [packages/shared]          # rewritten by `gitnext sync`
+    base_branch: stage                   # where new work starts; default: origin's default branch
+    setup: pnpm install                  # runs in every new worktree of this repo
 ```
 
 | Setting | Effect |

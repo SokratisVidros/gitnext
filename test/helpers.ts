@@ -48,3 +48,13 @@ export async function capture<T>(fn: () => Promise<T>): Promise<{ result: T; out
     spy.mockRestore();
   }
 }
+
+/** Gives a repo an `origin` (a local bare repo) with its branch pushed and origin/HEAD set. Returns the bare repo. */
+export function addOrigin(repo: string): string {
+  const bare = path.join(tempDir(), "origin.git");
+  execaSync("git", ["init", "-q", "--bare", bare]);
+  gitIn(repo, "remote", "add", "origin", bare);
+  gitIn(repo, "push", "-q", "-u", "origin", "HEAD");
+  gitIn(repo, "remote", "set-head", "origin", "--auto");
+  return bare;
+}

@@ -16,6 +16,8 @@ export interface Repo {
   /** Main checkout, when this repo is a linked worktree. */
   primary?: string;
   dependsOn: string[];
+  baseBranch?: string;
+  setup?: string;
 }
 
 export interface Workspace {
@@ -108,7 +110,12 @@ export function loadWorkspace(root: string, cwd = root): Workspace {
     const entry = config.repos[repo.relPath];
     const refs = [...(entry?.depends_on ?? []), ...(entry?.inferred ?? [])];
     const dependsOn = new Set(refs.map((ref) => resolveRef(discovered, ref)));
-    return { ...repo, dependsOn: [...dependsOn].filter((rel): rel is string => !!rel && rel !== repo.relPath) };
+    return {
+      ...repo,
+      dependsOn: [...dependsOn].filter((rel): rel is string => !!rel && rel !== repo.relPath),
+      baseBranch: entry?.base_branch,
+      setup: entry?.setup,
+    };
   });
   const focus = readFocus(root);
   const scopeDir = repos.some((r) => isWithin(r.absPath, cwd)) ? root : cwd;

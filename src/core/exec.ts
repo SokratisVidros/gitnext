@@ -66,6 +66,12 @@ export async function gitOk(cwd: string, args: string[]): Promise<string> {
   return result.stdout.trim();
 }
 
+/** Runs a user-configured shell command, such as a repo's `setup`. */
+export async function shell(cwd: string, command: string): Promise<RunResult> {
+  const result = await execa(command, { shell: true, cwd, reject: false, all: true, stdin: "ignore", env: childEnv(), extendEnv: false });
+  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
+}
+
 /** Hands the terminal to the real binary unchanged and returns its exit code. */
 export function passthrough(name: Binary, args: string[], cwd = process.cwd()): number {
   const result = spawnSync(realBinary(name), args, { cwd, stdio: "inherit", env: childEnv() });

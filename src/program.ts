@@ -51,7 +51,8 @@ export function program(): Command {
       .command("add <branch>")
       .description("Create a linked worktree of every in-scope repository on <branch>")
       .option("--dir <path>", "target folder (default: ../<workspace>--<branch>)")
-      .option("--from <ref>", "base ref for a new branch"),
+      .option("--from <ref>", "start point for a new branch (default: each repo's base branch)")
+      .option("--no-setup", "skip each repo's setup command"),
     (branch, options) => worktreeAdd(branch, options),
   );
   reporting(wt.command("list").description("Worktree workspaces created from this workspace"), worktreeList);

@@ -4,13 +4,14 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import slugify from "@sindresorhus/slugify";
 import { MARKER } from "../core/config.js";
-import { git, gitOk } from "../core/exec.js";
+import { resolveBase } from "../core/base.js";
+import { git, gitOk, shell } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import { realpath } from "../core/files.js";
 import type { Item, Report } from "../core/output.js";
 import { hasChanges, repoStates } from "../core/repo-state.js";
 import { table } from "../core/table.js";
-import { fail, pc, plural, print, repoCount } from "../core/term.js";
+import { fail, pc, plural, print, progress, repoCount } from "../core/term.js";
 import { discoverRepos, requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
 import { removeWorkspaceFiles, syncWorkspace } from "../setup/sync.js";
 
@@ -21,13 +22,52 @@ interface Created {
   repo: Repo;
   dir: string;
   newBranch: boolean;
+  /** Start point of a new branch: --from, else the repo's base branch, else HEAD. */
+  from: string | null;
 }
 
 async function addOne(repo: Repo, dir: string, branch: string, from?: string): Promise<Created> {
   const exists = (await git(repo.absPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).exitCode === 0;
-  const args = exists ? ["worktree", "add", dir, branch] : ["worktree", "add", "-b", branch, dir, ...(from ? [from] : [])];
-  await gitOk(repo.absPath, args);
-  return { repo, dir, newBranch: !exists };
+  if (exists) {
+    await gitOk(repo.absPath, ["worktree", "add", dir, branch]);
+    return { repo, dir, newBranch: false, from: null };
+  }
+  const start = from ?? (await resolveBase(repo))?.ref ?? "HEAD";
+  // --no-track: a new feature branch must not push to origin/main; `git push` sets its upstream later.
+  await gitOk(repo.absPath, ["worktree", "add", "--no-track", "-b", branch, dir, start]);
+  return { repo, dir, newBranch: true, from: start };
+}
+
+export interface SetupRun {
+  command: string;
+  exitCode: number;
+  /** The end of the output, only when the command failed. */
+  output?: string;
+}
+
+const tail = (text: string, max = 4000) => (text.length > max ? `…${text.slice(-max)}` : text);
+
+/** Runs each repo's `setup` in its new worktree. Failures are reported, never rolled back. */
+async function runSetup(created: Created[]): Promise<Map<Repo, SetupRun>> {
+  const runs = await mapRepos(
+    created.filter((c) => c.repo.setup),
+    async ({ repo, dir }): Promise<[Repo, SetupRun]> => {
+      const command = repo.setup!;
+      progress(`setup ${repo.relPath}: ${command}`);
+      const { exitCode, output } = await shell(dir, command);
+      return [repo, { command, exitCode, ...(exitCode ? { output: tail(output) } : {}) }];
+    },
+    4,
+  );
+  return new Map(runs);
+}
+
+function setupText(repos: WorktreeAddData["repos"]): void {
+  for (const { name, setup } of repos) {
+    if (!setup) continue;
+    if (!setup.exitCode) p.log.success(`setup ${name}: ${setup.command}`);
+    else p.log.warn(`setup ${name}: ${setup.command} failed (exit ${setup.exitCode})\n${pc.dim(setup.output ?? "")}`);
+  }
 }
 
 async function rollback(created: Created[], target: string, branch: string): Promise<void> {
@@ -41,12 +81,12 @@ async function rollback(created: Created[], target: string, branch: string): Pro
 export interface WorktreeAddData {
   path: string;
   branch: string;
-  repos: (Item & { newBranch: boolean })[];
+  repos: (Item & { newBranch: boolean; from: string | null; setup: SetupRun | null })[];
 }
 
 export async function worktreeAdd(
   branch: string,
-  options: { dir?: string; from?: string },
+  options: { dir?: string; from?: string; setup?: boolean },
   ws: Workspace = requireWorkspace(),
 ): Promise<Report<WorktreeAddData>> {
   if (!ws.scoped.length) fail("No repositories in scope.");
@@ -65,13 +105,21 @@ export async function worktreeAdd(
   if (fs.existsSync(config)) fs.copyFileSync(config, path.join(target, MARKER));
   await syncWorkspace(target);
 
-  const repos = created.map(({ repo, dir, newBranch }) => ({ name: repo.relPath, path: dir, newBranch }));
+  const setups = options.setup === false ? new Map<Repo, SetupRun>() : await runSetup(created);
+  const repos = created.map(({ repo, dir, newBranch, from }) => ({
+    name: repo.relPath,
+    path: dir,
+    newBranch,
+    from,
+    setup: setups.get(repo) ?? null,
+  }));
   return {
     data: { path: target, branch, repos },
     items: [{ name: branch, path: target }],
     text: () => {
       p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${repoCount(repos.length)}:`);
-      print(repos.map((r) => `  ${r.name}`).join("\n"));
+      print(repos.map((r) => `  ${r.name}${r.from ? pc.dim(` from ${r.from}`) : ""}`).join("\n"));
+      setupText(repos);
       p.log.info(`cd ${target}`);
     },
   };

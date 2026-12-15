@@ -9,7 +9,7 @@ export const MARKER = ".gitnext.yaml";
 
 const HEADER = [
   " gitnext workspace. This file marks the workspace root.",
-  " repos.<path>.depends_on is yours to edit; repos.<path>.inferred is rewritten by `gitnext sync`.",
+  " repos.<path>.depends_on, base_branch and setup are yours to edit; repos.<path>.inferred is rewritten by `gitnext sync`.",
 ].join("\n");
 
 const RepoEntry = z.preprocess(
@@ -17,6 +17,10 @@ const RepoEntry = z.preprocess(
   z.object({
     depends_on: z.array(z.string()).default([]),
     inferred: z.array(z.string()).default([]),
+    /** Branch new work starts from and `gitnext update` rebases onto. Default: origin's default branch. */
+    base_branch: z.string().min(1).optional(),
+    /** Shell command run in each new worktree, e.g. `pnpm install`. */
+    setup: z.string().min(1).optional(),
   }),
 );
 
