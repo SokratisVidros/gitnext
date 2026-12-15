@@ -140,6 +140,7 @@ repos:
 | `gitnext sync` | Re-discover repos and regenerate everything |
 | `gitnext tree` (`status`) | Branch, last commit, ahead/behind and changes per repo |
 | `gitnext update` | Fetch and rebase each in-scope repo onto its base branch; skips dirty repos, aborts a conflicting rebase in that repo only |
+| `gitnext prune [--gone] [--fetch] [--yes]` | Local branches merged into each repo's base branch; a preview unless `--yes`. Never the current, base or checked-out branches |
 | `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace |
 | `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch |
 | `gitnext git <args>` | Workspace git without relying on the PATH proxy |
@@ -180,6 +181,7 @@ src/
 │   ├── config.ts          .gitnext.yaml schema (zod) and comment-preserving writes (yaml)
 │   ├── deps.ts            npm / Go / Cargo readers → inferred depends_on
 │   ├── repo-state.ts      one `git status --porcelain=v2` → branch, ahead/behind, change counts
+│   ├── base.ts            a repo's base branch: base_branch, else origin's default, else main/master
 │   ├── fanout.ts          mapRepos, run git in many repos, per-repo report, exit codes
 │   ├── exec.ts            the only process spawner; always the real git, never the proxy
 │   ├── files.ts           read/parse/write helpers

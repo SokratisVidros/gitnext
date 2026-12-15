@@ -3,6 +3,7 @@ import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { focusCommand } from "./commands/focus.js";
 import { addCommand, initCommand } from "./commands/init.js";
+import { pruneCommand } from "./commands/prune.js";
 import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
 import { updateCommand } from "./commands/update.js";
@@ -43,6 +44,15 @@ export function program(): Command {
       .description("Rebase each in-scope repository onto its base branch; skips dirty repos, aborts conflicts")
       .option("--no-fetch", "use the base branch as already fetched"),
     updateCommand,
+  );
+  reporting(
+    cli
+      .command("prune")
+      .description("Delete local branches merged into each repository's base branch (preview unless --yes)")
+      .option("--yes", "delete them")
+      .option("--gone", "also branches whose upstream was deleted, even if unmerged")
+      .option("--fetch", "run git fetch --prune first"),
+    pruneCommand,
   );
   reporting(
     cli

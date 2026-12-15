@@ -61,6 +61,7 @@ Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one o
 
 - \`gitnext status -o json\`: per repository its branch, head commit, upstream, ahead/behind, change counts, in-progress merge or rebase, focus and dependencies, plus the merge order. This is the structured view; \`git status\` is the human one.
 - \`gitnext update\`: fetch and rebase each in-scope repository onto its base branch. Dirty repositories are skipped; a conflict is aborted in that repository and reported.
+- \`gitnext prune\`: list local branches already merged into each base branch; \`--yes\` deletes them. Run it only if the user asks.
 - \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
 - \`gitnext worktree add <branch>\`: a parallel copy of the in-scope repositories on one branch (\`list\`, \`remove\`).
 - \`gitnext sync\`: re-discover repositories and regenerate this file.
