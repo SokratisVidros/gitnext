@@ -53,7 +53,7 @@ src/
 └── commands/              one file per CLI command, thin orchestration over core/
 ```
 
-Generated `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` keep anything you write outside the `<!-- gitnext:begin/end -->` block.
+`AGENTS.md` holds the generated rules (read directly by Codex, Cursor and Windsurf); `CLAUDE.md` and `GEMINI.md` import it with `@AGENTS.md`. All three keep anything you write outside the `<!-- gitnext:begin/end -->` block.
 
 ## Develop
 

@@ -1,6 +1,5 @@
 // Writes agent config files. Shared files get a managed block; gitnext-owned files are rewritten whole.
 import path from "node:path";
-import { stringify } from "yaml";
 import { readText, writeText } from "../core/files.js";
 import type { Workspace } from "../core/workspace.js";
 import { renderCodeWorkspace, renderRules, renderSkill } from "./templates.js";
@@ -12,22 +11,14 @@ interface Target {
   render: (ws: Workspace) => string;
 }
 
-const frontmatter = (data: object, body: string) => `---\n${stringify(data)}---\n\n${body}`;
+/** Claude Code and Gemini CLI both resolve `@file` imports, so AGENTS.md stays the single source of truth. */
+const importAgents = () => "@AGENTS.md";
 
+/** AGENTS.md is read natively by Codex, Cursor and Windsurf; Claude Code and Gemini CLI import it. */
 export const HARNESS_TARGETS: Target[] = [
   { path: "AGENTS.md", mode: "block", render: renderRules },
-  { path: "CLAUDE.md", mode: "block", render: renderRules },
-  { path: "GEMINI.md", mode: "block", render: renderRules },
-  {
-    path: ".cursor/rules/gitnext.mdc",
-    mode: "file",
-    render: (ws) => frontmatter({ description: "gitnext multi-repo workspace rules", alwaysApply: true }, renderRules(ws)),
-  },
-  {
-    path: ".windsurf/rules/gitnext.md",
-    mode: "file",
-    render: (ws) => frontmatter({ trigger: "always_on" }, renderRules(ws)),
-  },
+  { path: "CLAUDE.md", mode: "block", render: importAgents },
+  { path: "GEMINI.md", mode: "block", render: importAgents },
   { path: ".claude/skills/cross-repo-git/SKILL.md", mode: "file", render: renderSkill },
   { path: "workspace.code-workspace", mode: "file", render: renderCodeWorkspace },
 ];
