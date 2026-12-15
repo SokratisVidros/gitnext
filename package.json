@@ -10,12 +10,14 @@
     "dist"
   ],
   "engines": {
-    "node": ">=20"
+    "node": ">=20",
+    "bun": ">=1.1"
   },
   "scripts": {
-    "build": "tsup",
+    "build": "bun build src/cli.ts --target=node --minify --outfile=dist/cli.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },
   "license": "MIT",
   "dependencies": {
@@ -38,8 +40,8 @@
     "@types/shell-quote": "^1.7.5",
     "@types/which": "^3.0.5",
     "tempy": "^3.2.0",
-    "tsup": "^9.0.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
-  }
+  },
+  "packageManager": "bun@1.4.4"
 }

@@ -30,8 +30,12 @@ export function resolveRealBinary(name: Binary): { real: string; fallback: strin
   return { real: (xcrun.exitCode === 0 && xcrun.stdout.trim()) || fallback, fallback };
 }
 
+/** The runtime that ran `init` (node via npx, bun via bunx); falls back to whichever is on PATH. */
+const jsRuntime = (js: string) => `JS=${quote([js])}
+[ -x "$JS" ] || JS=$(command -v node || command -v bun)`;
+
 /** The hot path for every git call on the machine: no forks, ~1ms over the real binary. */
-export function proxyScript(name: Binary, real: string, fallback: string, node = process.execPath, runtime = runtimePath()): string {
+export function proxyScript(name: Binary, real: string, fallback: string, js = process.execPath, runtime = runtimePath()): string {
   return `#!${shell()}
 ${PROXY_TAG} for ${name}. Regenerate with \`gitnext init\`; bypass with GITNEXT_BYPASS=1.
 REAL=${quote([real])}
@@ -41,9 +45,8 @@ d=$PWD
 while :; do
   [ -e "$d/.git" ] && exec "$REAL" "$@"
   if [ -f "$d/${MARKER}" ]; then
-    NODE=${quote([node])}
-    [ -x "$NODE" ] || NODE=node
-    GITNEXT_ROOT=$d ${realBinaryEnv(name)}=$REAL exec "$NODE" ${quote([runtime])} shim ${name} "$@"
+    ${jsRuntime(js).replace("\n", "\n    ")}
+    GITNEXT_ROOT=$d ${realBinaryEnv(name)}=$REAL exec "$JS" ${quote([runtime])} shim ${name} "$@"
   fi
   [ -z "$d" ] && exec "$REAL" "$@"
   d=\${d%/*}
@@ -51,11 +54,10 @@ done
 `;
 }
 
-const launcherScript = (node = process.execPath, runtime = runtimePath()) => `#!/bin/sh
+const launcherScript = (js = process.execPath, runtime = runtimePath()) => `#!/bin/sh
 ${PROXY_TAG} launcher
-NODE=${quote([node])}
-[ -x "$NODE" ] || NODE=node
-exec "$NODE" ${quote([runtime])} "$@"
+${jsRuntime(js)}
+exec "$JS" ${quote([runtime])} "$@"
 `;
 
 function ensurePathInRcFiles(): string[] {

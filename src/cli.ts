@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 // CLI entry. Proxy calls (`shim`, `git`) skip commander entirely to keep the hot path short.
 import { Command } from "commander";
 import pkg from "../package.json" with { type: "json" };

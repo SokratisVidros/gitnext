@@ -4,7 +4,7 @@ Turn a folder of nested Git repositories into one virtual monorepo, for you and 
 
 ```sh
 cd ~/code/acme            # holds apps/web, services/billing/api, packages/shared, ...
-npx gitnext init          # installs the git proxy, writes .gitnext.yaml and agent config files
+npx gitnext init          # or: bunx gitnext init. Installs the git proxy, writes .gitnext.yaml and agent configs
 git status                # one view across every repo; clean repos are hidden
 ```
 
@@ -13,7 +13,7 @@ git status                # one view across every repo; clean repos are hidden
 `gitnext init` copies itself to `~/.gitnext/bin/gitnext.mjs` and puts a small shell script at `~/.local/bin/git`. That script walks up from the current directory:
 
 - finds a `.git` first, or reaches `/`: runs the real git (about 1 ms of overhead; skipping the macOS xcrun stub makes it faster than plain `/usr/bin/git`);
-- finds `.gitnext.yaml` first: starts Node, and gitnext runs the command across every repo in scope.
+- finds `.gitnext.yaml` first: starts the JS runtime that ran `init` (Node via `npx`, Bun via `bunx`), and gitnext runs the command across every repo in scope.
 
 Set `GITNEXT_BYPASS=1` to always get the real git. `gitnext git <args>` does the same as the proxy without relying on PATH.
 
@@ -57,8 +57,10 @@ src/
 
 ## Develop
 
+Bun is the toolchain; the shipped code uses only Node APIs, so it runs on Node and Bun alike.
+
 ```sh
-npm install
-npm test          # vitest; each run uses a temporary HOME and fixture repos
-npm run build     # tsup → dist/cli.js, a single self-contained ESM file
+bun install
+bun run test      # vitest on Node; each run uses a temporary HOME and fixture repos
+bun run build     # bun build → dist/cli.js, one self-contained ESM file for Node or Bun
 ```
