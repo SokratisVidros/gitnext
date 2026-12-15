@@ -12,13 +12,13 @@ const HEADER = [
   " repos.<path>.depends_on is yours to edit; repos.<path>.inferred is rewritten by `gitnext sync`.",
 ].join("\n");
 
-const RepoEntry = z
-  .object({
+const RepoEntry = z.preprocess(
+  (entry) => entry ?? {},
+  z.object({
     depends_on: z.array(z.string()).default([]),
     inferred: z.array(z.string()).default([]),
-  })
-  .nullable()
-  .transform((entry) => entry ?? { depends_on: [], inferred: [] });
+  }),
+);
 
 const ConfigSchema = z.object({
   maxDepth: z.number().int().min(1).max(10).default(5),
@@ -26,13 +26,14 @@ const ConfigSchema = z.object({
 });
 
 export type Config = z.infer<typeof ConfigSchema>;
+export const DEFAULT_CONFIG: Config = ConfigSchema.parse({});
 
 const configPath = (root: string) => path.join(root, MARKER);
 
 function loadDocument(root: string): Document {
   const text = readText(configPath(root));
   if (text === undefined) {
-    const doc = new Document({ maxDepth: 5, repos: {} });
+    const doc = new Document(DEFAULT_CONFIG);
     doc.commentBefore = HEADER;
     return doc;
   }

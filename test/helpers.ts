@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { execaSync } from "execa";
 import { temporaryDirectory } from "tempy";
 import { vi } from "vitest";
 import { MARKER } from "../src/core/config.js";
+import { writeText } from "../src/core/files.js";
 
 export const tempDir = () => fs.realpathSync(temporaryDirectory());
 
@@ -11,8 +13,7 @@ export const gitIn = (cwd: string, ...args: string[]) => execaSync("git", args, 
 
 export function write(root: string, rel: string, content: string): string {
   const file = path.join(root, rel);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, content);
+  writeText(file, content);
   return file;
 }
 
@@ -42,7 +43,7 @@ export async function capture<T>(fn: () => Promise<T>): Promise<{ result: T; out
     return true;
   });
   try {
-    return { result: await fn(), out: out.replace(/\x1b\[[0-9;]*m/g, "") };
+    return { result: await fn(), out: stripVTControlCharacters(out) };
   } finally {
     spy.mockRestore();
   }

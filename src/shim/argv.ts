@@ -2,30 +2,31 @@
 import fs from "node:fs";
 import path from "node:path";
 import { isWithin } from "../core/files.js";
-import { fail } from "../core/term.js";
-import type { Repo } from "../core/workspace.js";
+import type { Repo, Workspace } from "../core/workspace.js";
 
 export interface GitArgv {
   /** Options before the subcommand, e.g. `-c key=value`, `--no-pager`. */
   globals: string[];
   command?: string;
   args: string[];
+  /** `-C`, `--git-dir` or `--work-tree`: git was pointed at one specific repository. */
+  targetsRepo: boolean;
 }
 
-/** These point git at one specific repository, so gitnext must step aside. */
-const TARGETING_GLOBALS = new Set(["-C", "--git-dir", "--work-tree"]);
-const GLOBALS_WITH_VALUE = new Set(["-c", "--namespace", "--config-env", "--super-prefix"]);
+export const TARGETING_GLOBALS = new Set(["-C", "--git-dir", "--work-tree"]);
+export const GLOBALS_WITH_VALUE = new Set(["-c", "--namespace", "--config-env", "--super-prefix"]);
 
-export function parseGitArgv(argv: string[]): GitArgv | "bypass" {
+export function parseGitArgv(argv: string[]): GitArgv {
   const globals: string[] = [];
+  let targetsRepo = false;
   let i = 0;
   for (; i < argv.length && argv[i]!.startsWith("-"); i++) {
     const arg = argv[i]!;
-    if (TARGETING_GLOBALS.has(arg.split("=")[0]!)) return "bypass";
+    targetsRepo ||= TARGETING_GLOBALS.has(arg.split("=")[0]!);
     globals.push(arg);
     if (GLOBALS_WITH_VALUE.has(arg)) globals.push(argv[++i] ?? "");
   }
-  return { globals, command: argv[i], args: argv.slice(i + 1) };
+  return { globals, command: argv[i], args: argv.slice(i + 1), targetsRepo };
 }
 
 /** Removes gitnext-only flags so git never sees them. */
@@ -52,33 +53,34 @@ function takesValue(command: string, arg: string): boolean {
 }
 
 interface PathTarget {
-  /** True when the argument is a group folder holding several repos rather than a path inside one. */
-  folder: boolean;
+  /** "inside": a path within one repo. "repo": a repo's root. "folder": a group folder holding several repos. */
+  kind: "inside" | "repo" | "folder";
   routes: Array<[Repo, string]>;
 }
 
-function pathTarget(abs: string, repos: Repo[], scoped: Repo[]): PathTarget | undefined {
-  const owner = repos.filter((r) => isWithin(r.absPath, abs)).sort((a, b) => b.absPath.length - a.absPath.length)[0];
+function pathTarget(abs: string, ws: Workspace): PathTarget | undefined {
+  const owner = ws.repos.filter((r) => isWithin(r.absPath, abs)).sort((a, b) => b.absPath.length - a.absPath.length)[0];
   if (owner) {
-    if (!scoped.includes(owner)) fail(`${owner.relPath} is outside the active focus.`, "Run `gitnext focus` to see the scope.");
-    return { folder: false, routes: [[owner, path.relative(owner.absPath, abs) || "."]] };
+    const inner = path.relative(owner.absPath, abs);
+    return { kind: inner ? "inside" : "repo", routes: [[owner, inner || "."]] };
   }
-  const under = scoped.filter((r) => isWithin(abs, r.absPath));
-  return under.length ? { folder: true, routes: under.map((r) => [r, "."]) } : undefined;
+  const under = ws.scoped.filter((r) => isWithin(abs, r.absPath));
+  return under.length ? { kind: "folder", routes: under.map((r) => [r, "."]) } : undefined;
 }
 
 /** Before `--`, an argument is a path only if it exists or points inside a repo (e.g. a deleted file). */
-function positionalTarget(command: string, abs: string, repos: Repo[], scoped: Repo[]): PathTarget | undefined {
+function positionalTarget(command: string, abs: string, ws: Workspace): PathTarget | undefined {
   if (PATHS_ONLY_AFTER_SEPARATOR.has(command)) return undefined;
-  const target = pathTarget(abs, repos, scoped);
-  const insideRepo = target && !target.folder && target.routes[0]![1] !== ".";
-  return fs.existsSync(abs) || insideRepo ? target : undefined;
+  const target = pathTarget(abs, ws);
+  return fs.existsSync(abs) || target?.kind === "inside" ? target : undefined;
 }
 
 export interface Routing {
   routes: Map<Repo, string[]>;
   /** A folder argument covered several repos, so this is effectively a broadcast. */
   spansFolders: boolean;
+  /** Repos a path pointed into that are outside the active focus. */
+  outOfScope: Repo[];
 }
 
 /**
@@ -86,7 +88,7 @@ export interface Routing {
  * `git add services/api/a.ts web` → api: `add a.ts`, web: `add .`.
  * Returns undefined when no argument is a path inside the workspace.
  */
-export function routePaths(command: string, args: string[], cwd: string, repos: Repo[], scoped: Repo[]): Routing | undefined {
+export function routePaths(command: string, args: string[], cwd: string, ws: Workspace): Routing | undefined {
   if (!PATH_COMMANDS.has(command)) return undefined;
   const separator = args.indexOf("--");
   const targets: Array<PathTarget | undefined> = [];
@@ -94,11 +96,14 @@ export function routePaths(command: string, args: string[], cwd: string, repos: 
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
     const abs = path.resolve(cwd, arg);
-    if (separator !== -1 && i > separator) targets.push(pathTarget(abs, repos, scoped));
-    else if (!arg.startsWith("-")) targets.push(positionalTarget(command, abs, repos, scoped));
+    if (separator !== -1 && i > separator) targets.push(pathTarget(abs, ws));
+    else if (!arg.startsWith("-")) targets.push(positionalTarget(command, abs, ws));
     else {
       targets.push(undefined);
-      if (takesValue(command, arg)) targets.push(undefined), i++;
+      if (takesValue(command, arg)) {
+        targets.push(undefined);
+        i++;
+      }
     }
   }
 
@@ -110,5 +115,6 @@ export function routePaths(command: string, args: string[], cwd: string, repos: 
       args.flatMap((arg, i) => targets[i]?.routes.filter(([r]) => r === repo).map(([, inner]) => inner) ?? [arg]),
     ]),
   );
-  return { routes, spansFolders: targets.some((t) => t?.folder) };
+  const outOfScope = [...repoSet].filter((r) => !ws.scoped.includes(r));
+  return { routes, spansFolders: targets.some((t) => t?.kind === "folder"), outOfScope };
 }

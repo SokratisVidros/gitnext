@@ -1,25 +1,25 @@
-import fs from "node:fs";
-import path from "node:path";
 import * as p from "@clack/prompts";
+import { inFocus, matchesPattern, writeFocus } from "../core/focus.js";
 import { fail, pc } from "../core/term.js";
-import { FOCUS_FILE, inFocus, matchesPattern, requireWorkspace } from "../core/workspace.js";
-import { syncWorkspace } from "./sync.js";
+import { requireWorkspace } from "../core/workspace.js";
+import { syncWorkspace } from "../setup/sync.js";
+
+const listRepos = (repos: { relPath: string }[]) => repos.map((r) => r.relPath).join("\n");
 
 export async function focusCommand(targets: string[], options: { clear?: boolean; reset?: boolean }): Promise<void> {
   const ws = requireWorkspace();
-  const file = path.join(ws.root, FOCUS_FILE);
 
   if (options.clear || options.reset) {
-    fs.rmSync(file, { force: true });
+    writeFocus(ws.root, []);
     await syncWorkspace(ws.root);
     p.log.success("Focus cleared: every repository is in scope.");
     return;
   }
 
   if (!targets.length) {
-    if (!ws.focus.length) return p.log.info("No focus set: every repository is in scope.");
-    const source = process.env.ACTIVE_REPOS?.trim() ? "ACTIVE_REPOS" : FOCUS_FILE;
-    p.note(inFocus(ws.repos, ws.focus).map((r) => r.relPath).join("\n"), `Focus from ${source}: ${ws.focus.join(", ")}`);
+    const { patterns, source } = ws.focus;
+    if (!patterns.length) return p.log.info("No focus set: every repository is in scope.");
+    p.note(listRepos(inFocus(ws.repos, patterns)), `Focus from ${source}: ${patterns.join(", ")}`);
     return;
   }
 
@@ -27,7 +27,7 @@ export async function focusCommand(targets: string[], options: { clear?: boolean
   if (unmatched.length === targets.length) fail(`No repository matches ${targets.join(", ")}.`, "Run `gitnext tree` to list repositories.");
   if (unmatched.length) p.log.warn(`No match for: ${unmatched.join(", ")}`);
 
-  fs.writeFileSync(file, `# Written by \`gitnext focus\`. One repo name, path or folder per line.\n${targets.join("\n")}\n`);
-  const { ws: updated } = await syncWorkspace(ws.root);
-  p.note(inFocus(updated.repos, targets).map((r) => r.relPath).join("\n"), pc.bold("In focus"));
+  writeFocus(ws.root, targets);
+  await syncWorkspace(ws.root);
+  p.note(listRepos(inFocus(ws.repos, targets)), pc.bold("In focus"));
 }

@@ -1,8 +1,11 @@
-// Run git in many repos, then print results in repo order with failures summarized.
+// Run work across many repos, then print results in repo order with failures summarized.
 import pMap from "p-map";
 import { git } from "./exec.js";
-import { banner, pc, plural, print } from "./term.js";
+import { banner, pc, print, repoCount } from "./term.js";
 import type { Repo } from "./workspace.js";
+
+/** The one concurrency knob for per-repo work. */
+export const mapRepos = <T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = 8) => pMap(items, fn, { concurrency });
 
 export type Job = [repo: Repo, args: string[]];
 
@@ -12,16 +15,18 @@ export interface RepoRun {
   output: string;
 }
 
-export function fanOut(jobs: Job[], concurrency = 8): Promise<RepoRun[]> {
-  return pMap(
+export const fanOut = (jobs: Job[], concurrency?: number): Promise<RepoRun[]> =>
+  mapRepos(
     jobs,
     async ([repo, args]) => {
       const { exitCode, output } = await git(repo.absPath, args);
       return { repo, exitCode, output };
     },
-    { concurrency },
+    concurrency,
   );
-}
+
+export const failedRuns = (runs: RepoRun[]) => runs.filter((r) => r.exitCode !== 0);
+export const exitCode = (runs: RepoRun[]) => (failedRuns(runs).length ? 1 : 0);
 
 export interface ReportOptions {
   /** Footer for repos that succeeded silently, e.g. "clean repo(s) hidden". */
@@ -43,9 +48,7 @@ export function report(runs: RepoRun[], { quietLabel = "repo(s) with no output",
   }
   if (quiet) print(pc.dim(`✓ ${quiet} ${quietLabel}`));
 
-  const failed = runs.filter((r) => r.exitCode !== 0);
-  if (failed.length) {
-    print(pc.red(`✗ Failed in ${plural(failed.length, "repo")}: ${failed.map((r) => r.repo.relPath).join(", ")}`));
-  }
-  return failed.length ? 1 : 0;
+  const failed = failedRuns(runs);
+  if (failed.length) print(pc.red(`✗ Failed in ${repoCount(failed.length)}: ${failed.map((r) => r.repo.relPath).join(", ")}`));
+  return exitCode(runs);
 }

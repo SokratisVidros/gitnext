@@ -1,11 +1,11 @@
 // Workspace model: locate the root, discover nested repos, apply focus scope, order by dependencies.
 import fs from "node:fs";
 import path from "node:path";
-import { MARKER, readConfig, type Config } from "./config.js";
+import { DEFAULT_CONFIG, MARKER, readConfig } from "./config.js";
 import { isWithin, readText, realpath } from "./files.js";
-import { fail, GitnextError } from "./term.js";
+import { inFocus, readFocus, type Focus } from "./focus.js";
+import { fail } from "./term.js";
 
-export const FOCUS_FILE = ".gitnext-focus";
 const SKIPPED_DIRS = new Set(["node_modules", "dist", "build", "target", "vendor", "__pycache__"]);
 
 export interface Repo {
@@ -20,23 +20,32 @@ export interface Repo {
 
 export interface Workspace {
   root: string;
-  config: Config;
   repos: Repo[];
-  focus: string[];
+  focus: Focus;
   /** Repos in focus and under the current directory: what fan-out commands act on. */
   scoped: Repo[];
 }
 
-export type Location = { kind: "repo" | "workspace"; root: string } | { kind: "none" };
-
-/** Walks up from `cwd`: whichever comes first, a `.git` or a `.gitnext.yaml`, decides the mode. */
-export function locate(cwd: string): Location {
+/** Nearest directory at or above `cwd` for which `match` returns a result. */
+function walkUp<T>(cwd: string, match: (dir: string) => T | undefined): T | undefined {
   for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, ".git"))) return { kind: "repo", root: dir };
-    if (fs.existsSync(path.join(dir, MARKER))) return { kind: "workspace", root: dir };
-    if (dir === path.dirname(dir)) return { kind: "none" };
+    const found = match(dir);
+    if (found !== undefined) return found;
+    if (dir === path.dirname(dir)) return undefined;
   }
 }
+
+const has = (dir: string, name: string) => fs.existsSync(path.join(dir, name));
+
+export type Location = { kind: "repo" | "workspace"; root: string } | { kind: "none" };
+
+/** Whichever comes first walking up, a `.git` or a `.gitnext.yaml`, decides the mode. */
+export const locate = (cwd: string): Location =>
+  walkUp<Location>(cwd, (dir) => {
+    if (has(dir, ".git")) return { kind: "repo", root: dir };
+    if (has(dir, MARKER)) return { kind: "workspace", root: dir };
+    return undefined;
+  }) ?? { kind: "none" };
 
 function readGitDir(dir: string): Pick<Repo, "gitDir" | "primary"> | undefined {
   const dotGit = path.join(dir, ".git");
@@ -53,7 +62,7 @@ function readGitDir(dir: string): Pick<Repo, "gitDir" | "primary"> | undefined {
   return { gitDir, primary: path.basename(common) === ".git" ? path.dirname(common) : undefined };
 }
 
-export function discoverRepos(root: string, maxDepth = 5): Repo[] {
+export function discoverRepos(root: string, maxDepth = DEFAULT_CONFIG.maxDepth): Repo[] {
   const found: Repo[] = [];
   const walk = (dir: string, depth: number) => {
     let entries: fs.Dirent[];
@@ -80,34 +89,13 @@ export function discoverRepos(root: string, maxDepth = 5): Repo[] {
 
 /** A linked worktree whose main checkout is also in the workspace is the same repo twice. */
 function dropDuplicateWorktrees(repos: Repo[]): Repo[] {
+  if (!repos.some((r) => r.primary)) return repos;
   const mains = new Set(repos.filter((r) => !r.primary).map((r) => realpath(r.absPath)));
   return repos.filter((r) => !r.primary || !mains.has(realpath(r.primary)));
 }
 
-/** The persisted focus (what agent config files describe). */
-export function readFocusFile(root: string): string[] {
-  return (readText(path.join(root, FOCUS_FILE)) ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.replace(/#.*/, "").trim())
-    .filter(Boolean);
-}
-
-/** The effective focus for this process: ACTIVE_REPOS wins over the file. */
-export function readFocus(root: string): string[] {
-  const fromEnv = process.env.ACTIVE_REPOS?.trim();
-  return fromEnv ? fromEnv.split(/[\s,]+/).filter(Boolean) : readFocusFile(root);
-}
-
-export function matchesPattern(repo: Repo, pattern: string): boolean {
-  const p = pattern.replace(/^\.\//, "").replace(/\/+$/, "");
-  return repo.name === p || repo.relPath === p || repo.relPath.startsWith(`${p}/`);
-}
-
-export const inFocus = (repos: Repo[], patterns: string[]) =>
-  patterns.length ? repos.filter((r) => patterns.some((p) => matchesPattern(r, p))) : repos;
-
-/** Resolves a `depends_on` reference (relPath or unique basename) to a relPath. */
-export function resolveRef(repos: Repo[], ref: string): string | undefined {
+/** A `depends_on` reference is a relPath or a unique basename. */
+function resolveRef(repos: Repo[], ref: string): string | undefined {
   if (repos.some((r) => r.relPath === ref)) return ref;
   const byName = repos.filter((r) => r.name === ref);
   return byName.length === 1 ? byName[0]!.relPath : undefined;
@@ -124,49 +112,31 @@ export function loadWorkspace(root: string, cwd = root): Workspace {
   });
   const focus = readFocus(root);
   const scopeDir = repos.some((r) => isWithin(r.absPath, cwd)) ? root : cwd;
-  const scoped = inFocus(repos, focus).filter((r) => isWithin(scopeDir, r.absPath));
-  return { root, config, repos, focus, scoped };
+  const scoped = inFocus(repos, focus.patterns).filter((r) => isWithin(scopeDir, r.absPath));
+  return { root, repos, focus, scoped };
 }
 
 /** gitnext's own commands work from anywhere in the workspace, including inside a repo. */
-export function findWorkspaceRoot(cwd: string): string | undefined {
-  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    if (fs.existsSync(path.join(dir, MARKER))) return dir;
-    if (dir === path.dirname(dir)) return undefined;
-  }
-}
-
 export function requireWorkspace(cwd = process.cwd()): Workspace {
-  const root = findWorkspaceRoot(cwd);
+  const root = walkUp(cwd, (dir) => (has(dir, MARKER) ? dir : undefined));
   if (!root) fail("Not inside a gitnext workspace.", "Run `gitnext init` in the folder that contains your repositories.");
   return loadWorkspace(root, cwd);
 }
 
+export type Ordering = { order: Repo[]; error?: undefined } | { order?: undefined; error: string };
+
 /** Kahn's algorithm: upstream repos first, ties broken by relPath so output is deterministic. */
-export function topologicalOrder(repos: Repo[]): Repo[] {
+export function topologicalOrder(repos: Repo[]): Ordering {
   const sorted = [...repos].sort((a, b) => a.relPath.localeCompare(b.relPath));
   const known = new Set(sorted.map((r) => r.relPath));
   const pending = new Map(sorted.map((r) => [r.relPath, new Set(r.dependsOn.filter((d) => known.has(d)))]));
   const order: Repo[] = [];
   while (pending.size) {
     const ready = sorted.find((r) => pending.get(r.relPath)?.size === 0);
-    if (!ready) {
-      throw new GitnextError(
-        `Dependency cycle between: ${[...pending.keys()].join(", ")}`,
-        "Break the cycle by editing depends_on in .gitnext.yaml.",
-      );
-    }
+    if (!ready) return { error: `Dependency cycle between: ${[...pending.keys()].join(", ")}. Edit depends_on in ${MARKER}.` };
     order.push(ready);
     pending.delete(ready.relPath);
     for (const deps of pending.values()) deps.delete(ready.relPath);
   }
-  return order;
-}
-
-export function safeTopologicalOrder(repos: Repo[]): { order?: Repo[]; error?: string } {
-  try {
-    return { order: topologicalOrder(repos) };
-  } catch (error) {
-    return { error: (error as Error).message };
-  }
+  return { order };
 }

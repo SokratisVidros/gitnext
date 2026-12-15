@@ -16,9 +16,10 @@ describe("parseGitArgv", () => {
       globals: ["-c", "color.ui=never", "--no-pager"],
       command: "log",
       args: ["-1"],
+      targetsRepo: false,
     });
-    expect(parseGitArgv(["-C", "somewhere", "status"])).toBe("bypass");
-    expect(parseGitArgv(["--git-dir=x", "status"])).toBe("bypass");
+    expect(parseGitArgv(["-C", "somewhere", "status"]).targetsRepo).toBe(true);
+    expect(parseGitArgv(["--git-dir=x", "status"]).targetsRepo).toBe(true);
     expect(parseGitArgv(["--version"])).toMatchObject({ command: undefined });
   });
 });
@@ -27,30 +28,30 @@ describe("routePaths", () => {
   it("strips the repo prefix and sends each path to its owner", () => {
     const root = makeWorkspace(["services/api", "services/api-gateway", "web"]);
     const ws = loadWorkspace(root);
-    const routing = routePaths("add", ["-p", "services/api/a.ts", "web", "services/api-gateway/b.ts"], root, ws.repos, ws.scoped);
+    const routing = routePaths("add", ["-p", "services/api/a.ts", "web", "services/api-gateway/b.ts"], root, ws);
     expect(routing?.spansFolders).toBe(false);
     expect(Object.fromEntries([...routing!.routes].map(([r, args]) => [r.relPath, args]))).toEqual({
       "services/api": ["-p", "a.ts"],
       web: ["-p", "."],
       "services/api-gateway": ["-p", "b.ts"],
     });
-    expect(routePaths("add", ["-A"], root, ws.repos, ws.scoped)).toBeUndefined();
+    expect(routePaths("add", ["-A"], root, ws)).toBeUndefined();
   });
 
   it("never treats option values, branch names or commits as paths", () => {
     const root = makeWorkspace(["docs", "web"]);
     const ws = loadWorkspace(root);
-    expect(routePaths("commit", ["-m", "docs"], root, ws.repos, ws.scoped)).toBeUndefined();
-    expect(routePaths("commit", ["-am", "docs"], root, ws.repos, ws.scoped)).toBeUndefined();
-    expect(routePaths("switch", ["-c", "docs"], root, ws.repos, ws.scoped)).toBeUndefined();
-    expect(routePaths("checkout", ["docs"], root, ws.repos, ws.scoped)).toBeUndefined();
-    expect(routePaths("reset", ["HEAD~1"], root, ws.repos, ws.scoped)).toBeUndefined();
+    expect(routePaths("commit", ["-m", "docs"], root, ws)).toBeUndefined();
+    expect(routePaths("commit", ["-am", "docs"], root, ws)).toBeUndefined();
+    expect(routePaths("switch", ["-c", "docs"], root, ws)).toBeUndefined();
+    expect(routePaths("checkout", ["docs"], root, ws)).toBeUndefined();
+    expect(routePaths("reset", ["HEAD~1"], root, ws)).toBeUndefined();
   });
 
   it("sends a group folder to every scoped repo under it", () => {
     const root = makeWorkspace(["services/billing/api", "services/billing/worker", "web"]);
     const ws = loadWorkspace(root);
-    const routing = routePaths("add", ["services/billing"], root, ws.repos, ws.scoped);
+    const routing = routePaths("add", ["services/billing"], root, ws);
     expect(routing?.spansFolders).toBe(true);
     expect([...routing!.routes.keys()].map((r) => r.relPath)).toEqual(["services/billing/api", "services/billing/worker"]);
   });
@@ -58,7 +59,7 @@ describe("routePaths", () => {
   it("routes a deleted file inside a repo", () => {
     const root = makeWorkspace(["api"]);
     const ws = loadWorkspace(root);
-    expect([...routePaths("add", ["api/gone.ts"], root, ws.repos, ws.scoped)!.routes.values()]).toEqual([["gone.ts"]]);
+    expect([...routePaths("add", ["api/gone.ts"], root, ws)!.routes.values()]).toEqual([["gone.ts"]]);
   });
 });
 

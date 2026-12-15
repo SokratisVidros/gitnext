@@ -1,8 +1,8 @@
 // One `git status --porcelain=v2 --branch` call per repo, parsed into everything callers need.
 import fs from "node:fs";
 import path from "node:path";
-import pMap from "p-map";
 import { git } from "./exec.js";
+import { mapRepos } from "./fanout.js";
 import type { Repo } from "./workspace.js";
 
 export interface RepoState {
@@ -55,7 +55,13 @@ export async function repoState(repo: Repo): Promise<RepoState> {
   return { ...state, operation: marker && OPERATIONS[marker] };
 }
 
-export const repoStates = (repos: Repo[]) => pMap(repos, repoState, { concurrency: 8 });
+export interface RepoWithState {
+  repo: Repo;
+  state: RepoState;
+}
+
+export const repoStates = (repos: Repo[]): Promise<RepoWithState[]> =>
+  mapRepos(repos, async (repo) => ({ repo, state: await repoState(repo) }));
 
 export const hasChanges = (s: RepoState) => s.staged + s.unstaged + s.untracked + s.conflicted > 0;
 

@@ -2,10 +2,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { readConfig, writeInferred } from "../src/core/config.js";
-import { GitnextError } from "../src/core/term.js";
+import { FOCUS_FILE } from "../src/core/focus.js";
 import {
   discoverRepos,
-  FOCUS_FILE,
   loadWorkspace,
   locate,
   requireWorkspace,
@@ -104,13 +103,14 @@ describe("topologicalOrder", () => {
   });
 
   it("puts upstream repos first and breaks ties by relPath", () => {
-    const order = topologicalOrder([repo("web", ["api", "shared"]), repo("api", ["shared"]), repo("shared"), repo("docs")]);
-    expect(rels(order)).toEqual(["docs", "shared", "api", "web"]);
+    const { order } = topologicalOrder([repo("web", ["api", "shared"]), repo("api", ["shared"]), repo("shared"), repo("docs")]);
+    expect(rels(order!)).toEqual(["docs", "shared", "api", "web"]);
   });
 
-  it("throws a descriptive error on cycles", () => {
-    expect(() => topologicalOrder([repo("a", ["b"]), repo("b", ["a"]), repo("c")])).toThrow(GitnextError);
-    expect(() => topologicalOrder([repo("a", ["b"]), repo("b", ["a"]), repo("c")])).toThrow("Dependency cycle between: a, b");
+  it("reports a descriptive error on cycles", () => {
+    const { order, error } = topologicalOrder([repo("a", ["b"]), repo("b", ["a"]), repo("c")]);
+    expect(order).toBeUndefined();
+    expect(error).toMatch(/^Dependency cycle between: a, b\./);
   });
 });
 

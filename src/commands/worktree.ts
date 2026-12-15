@@ -3,15 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import slugify from "@sindresorhus/slugify";
-import pMap from "p-map";
 import { MARKER } from "../core/config.js";
 import { git, gitOk } from "../core/exec.js";
-import { pruneEmptyDirs, realpath } from "../core/files.js";
+import { mapRepos } from "../core/fanout.js";
+import { realpath } from "../core/files.js";
 import { hasChanges, repoStates } from "../core/repo-state.js";
-import { fail, pc, plural, print, table } from "../core/term.js";
-import { discoverRepos, FOCUS_FILE, requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
-import { HARNESS_TARGETS } from "../harness/index.js";
-import { syncWorkspace } from "./sync.js";
+import { table } from "../core/table.js";
+import { fail, pc, plural, print, repoCount } from "../core/term.js";
+import { discoverRepos, requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
+import { removeWorkspaceFiles, syncWorkspace } from "../setup/sync.js";
 
 export const defaultWorktreeDir = (root: string, branch: string) =>
   path.join(path.dirname(root), `${path.basename(root)}--${slugify(branch)}`);
@@ -54,7 +54,7 @@ export async function worktreeAdd(branch: string, options: { dir?: string; from?
   if (fs.existsSync(config)) fs.copyFileSync(config, path.join(target, MARKER));
   await syncWorkspace(target);
 
-  p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${plural(created.length, "repository", "repositories")}:`);
+  p.log.success(`Created ${target} on ${pc.cyan(branch)} with ${repoCount(created.length)}:`);
   print(created.map((c) => `  ${c.repo.relPath}`).join("\n"));
   p.log.info(`cd ${target}`);
   return target;
@@ -65,7 +65,7 @@ interface Entry {
   branch?: string;
 }
 
-export function parseWorktreeList(porcelain: string): Entry[] {
+function parseWorktreeList(porcelain: string): Entry[] {
   return porcelain
     .split("\n\n")
     .map((block) => ({
@@ -75,16 +75,21 @@ export function parseWorktreeList(porcelain: string): Entry[] {
     .filter((e) => e.path);
 }
 
+interface WorktreeGroup {
+  branches: Set<string>;
+  repos: number;
+}
+
 /** Linked worktrees grouped by the workspace folder they live in: `<dir>/<relPath>` → `<dir>`. */
-export async function listWorkspaces(ws: Workspace): Promise<Map<string, { branches: Set<string>; repos: number }>> {
-  const lists = await pMap(ws.repos, (r) => git(r.absPath, ["worktree", "list", "--porcelain"]), { concurrency: 8 });
-  const groups = new Map<string, { branches: Set<string>; repos: number }>();
+export async function listWorkspaces(ws: Workspace): Promise<Map<string, WorktreeGroup>> {
+  const lists = await mapRepos(ws.repos, (r) => git(r.absPath, ["worktree", "list", "--porcelain"]));
+  const groups = new Map<string, WorktreeGroup>();
   ws.repos.forEach((repo, i) => {
     for (const entry of parseWorktreeList(lists[i]!.stdout)) {
       const suffix = `/${repo.relPath}`;
       if (realpath(entry.path) === realpath(repo.absPath) || !entry.path.endsWith(suffix)) continue;
       const dir = entry.path.slice(0, -suffix.length);
-      const group = groups.get(dir) ?? { branches: new Set<string>(), repos: 0 };
+      const group: WorktreeGroup = groups.get(dir) ?? { branches: new Set(), repos: 0 };
       if (entry.branch) group.branches.add(entry.branch);
       group.repos++;
       groups.set(dir, group);
@@ -116,15 +121,14 @@ export async function worktreeRemove(target: string, options: { force?: boolean 
 
   if (!options.force) {
     const states = await repoStates(repos);
-    const dirty = repos.filter((_, i) => hasChanges(states[i]!));
+    const dirty = states.filter(({ state }) => hasChanges(state)).map(({ repo }) => repo);
     if (dirty.length) fail(`Uncommitted changes in: ${dirty.map((r) => r.relPath).join(", ")}`, "Commit or stash them, or pass --force.");
   }
 
   for (const repo of repos) {
     await gitOk(repo.primary!, ["worktree", "remove", ...(options.force ? ["--force"] : []), repo.absPath]);
   }
-  for (const file of [MARKER, FOCUS_FILE, ...HARNESS_TARGETS.map((t) => t.path)]) fs.rmSync(path.join(dir, file), { force: true });
-  pruneEmptyDirs(dir);
+  removeWorkspaceFiles(dir);
 
   if (fs.existsSync(dir)) p.log.warn(`Removed ${plural(repos.length, "worktree")}; ${dir} still has other files, so it was kept.`);
   else p.log.success(`Removed ${dir} (${plural(repos.length, "worktree")}).`);

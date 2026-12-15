@@ -1,9 +1,9 @@
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { temporaryDirectory } from "tempy";
 
 // Never touch the real HOME, global git config, or a real workspace.
-const home = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "gitnext-home-"));
+const home = fs.realpathSync(temporaryDirectory());
 fs.writeFileSync(
   path.join(home, ".gitconfig"),
   "[user]\n\tname = gitnext test\n\temail = test@example.com\n[init]\n\tdefaultBranch = main\n[advice]\n\tdetachedHead = false\n",

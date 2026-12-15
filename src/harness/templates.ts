@@ -1,5 +1,6 @@
 // What coding agents are told about the workspace. Pure functions of the workspace model.
-import { inFocus, readFocusFile, safeTopologicalOrder, type Workspace } from "../core/workspace.js";
+import { inFocus } from "../core/focus.js";
+import { topologicalOrder, type Workspace } from "../core/workspace.js";
 
 const code = (s: string) => `\`${s}\``;
 
@@ -10,12 +11,12 @@ function repoTable(ws: Workspace): string {
 }
 
 function mergeOrder(ws: Workspace): string {
-  const { order, error } = safeTopologicalOrder(ws.repos);
+  const { order, error } = topologicalOrder(ws.repos);
   return order ? order.map((r) => code(r.relPath)).join(" → ") : `⚠️ ${error}`;
 }
 
 function focusSection(ws: Workspace): string {
-  const focus = readFocusFile(ws.root);
+  const focus = ws.focus.saved;
   if (!focus.length) return "No focus is set: every repository is in scope.";
   return [
     `Focus patterns: ${focus.map(code).join(", ")}`,

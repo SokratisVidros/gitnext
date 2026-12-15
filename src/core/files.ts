@@ -10,11 +10,16 @@ export function readText(file: string): string | undefined {
   }
 }
 
-export function readJson<T = Record<string, unknown>>(file: string): T | undefined {
+/** Reads and parses a file; undefined when it does not exist. */
+export function readParsed<T>(file: string, parse: (text: string) => T): T | undefined {
   const text = readText(file);
-  if (text === undefined) return undefined;
+  return text === undefined ? undefined : parse(text);
+}
+
+/** Like readParsed, but malformed JSON also yields undefined. */
+export function readJson<T = Record<string, unknown>>(file: string): T | undefined {
   try {
-    return JSON.parse(text) as T;
+    return readParsed(file, (text) => JSON.parse(text) as T);
   } catch {
     return undefined;
   }

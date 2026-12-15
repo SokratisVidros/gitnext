@@ -3,7 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { execa } from "execa";
 import { describe, expect, it } from "vitest";
-import { installRuntime, proxyScript, resolveRealBinary, runtimePath } from "../src/commands/install.js";
+import { installRuntime, proxyScript, resolveRealBinary, runtimePath, shell } from "../src/setup/install.js";
+import { writeText } from "../src/core/files.js";
 import { makeWorkspace, tempDir, write } from "./helpers.js";
 
 /** A stand-in runtime that reports how the proxy invoked it. */
@@ -13,8 +14,8 @@ function fakeRuntime(): string {
 
 async function runProxy(cwd: string, ...args: string[]) {
   const { real, fallback } = resolveRealBinary("git");
-  const script = write(tempDir(), "git", proxyScript("git", real, fallback, process.execPath, fakeRuntime()));
-  fs.chmodSync(script, 0o755);
+  const script = path.join(tempDir(), "git");
+  writeText(script, proxyScript("git", real, fallback, process.execPath, fakeRuntime()), 0o755);
   return (await execa(script, args, { cwd })).stdout.trim();
 }
 
@@ -22,8 +23,7 @@ describe("proxy script", () => {
   it("is valid POSIX shell", async () => {
     const { real, fallback } = resolveRealBinary("git");
     const script = write(tempDir(), "git", proxyScript("git", real, fallback));
-    const shell = fs.existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh";
-    await expect(execa(shell, ["-n", script])).resolves.toMatchObject({ exitCode: 0 });
+    await expect(execa(shell(), ["-n", script])).resolves.toMatchObject({ exitCode: 0 });
   });
 
   it("hands off to real git inside a repo and outside any workspace", async () => {
@@ -31,6 +31,14 @@ describe("proxy script", () => {
     fs.mkdirSync(path.join(root, "svc/api/src"));
     expect(await runProxy(path.join(root, "svc/api/src"), "rev-parse", "--show-toplevel")).toBe(path.join(root, "svc/api"));
     expect(await runProxy(tempDir(), "--version")).toMatch(/^git version/);
+  });
+
+  it("never starts the runtime for subcommands gitnext doesn't handle", async () => {
+    const root = makeWorkspace(["svc/api"]);
+    expect(await runProxy(root, "--version")).toMatch(/^git version/);
+    expect(await runProxy(root, "-c", "core.pager=cat", "config", "--get", "core.pager")).toBe("cat");
+    expect(await runProxy(root, "-C", path.join(root, "svc/api"), "status", "--porcelain")).toBe("");
+    expect(JSON.parse(await runProxy(root, "-c", "color.ui=never", "status")).argv).toEqual(["shim", "git", "-c", "color.ui=never", "status"]);
   });
 
   it("starts the runtime with the workspace root when a marker comes first", async () => {

@@ -1,36 +1,18 @@
-// discover → infer deps → write .gitnext.yaml → regenerate harness files. Reused by init, focus and worktree.
 import * as p from "@clack/prompts";
-import { MARKER, writeInferred } from "../core/config.js";
-import { inferDependencies } from "../core/deps.js";
-import { pc, plural } from "../core/term.js";
-import { loadWorkspace, requireWorkspace, safeTopologicalOrder, type Repo, type Workspace } from "../core/workspace.js";
-import { syncHarnessFiles } from "../harness/index.js";
-
-export interface SyncResult {
-  ws: Workspace;
-  changed: string[];
-  order?: Repo[];
-  error?: string;
-}
-
-export async function syncWorkspace(root: string): Promise<SyncResult> {
-  const before = loadWorkspace(root);
-  const configChanged = writeInferred(root, await inferDependencies(before.repos));
-  const ws = loadWorkspace(root);
-  const changed = [...(configChanged ? [MARKER] : []), ...syncHarnessFiles(ws)];
-  return { ws, changed, ...safeTopologicalOrder(ws.repos) };
-}
+import { pc, repoCount } from "../core/term.js";
+import { requireWorkspace } from "../core/workspace.js";
+import { syncWorkspace, type SyncResult } from "../setup/sync.js";
 
 export function printSyncSummary({ ws, changed, order, error }: SyncResult): void {
   if (!ws.repos.length) {
     p.log.warn(`No repositories found under ${ws.root}. Clone some here, then run ${pc.cyan("gitnext sync")}.`);
   } else {
     const lines = ws.repos.map((r) => `${r.relPath}${r.dependsOn.length ? pc.dim(` → ${r.dependsOn.join(", ")}`) : ""}`);
-    p.note(lines.join("\n"), plural(ws.repos.length, "repository", "repositories"));
+    p.note(lines.join("\n"), repoCount(ws.repos.length));
   }
   if (order && ws.repos.length > 1) p.log.info(`Merge order: ${order.map((r) => r.relPath).join(pc.dim(" → "))}`);
   if (error) p.log.warn(error);
-  if (ws.focus.length) p.log.info(`Focus: ${ws.focus.join(", ")}`);
+  if (ws.focus.saved.length) p.log.info(`Focus: ${ws.focus.saved.join(", ")}`);
   p.log.success(changed.length ? `Updated ${changed.join(", ")}` : "Harness files already up to date");
 }
 

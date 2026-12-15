@@ -2,8 +2,9 @@ import path from "node:path";
 import * as p from "@clack/prompts";
 import { fail, pc } from "../core/term.js";
 import { locate } from "../core/workspace.js";
-import { installRuntime, printInstallSummary } from "./install.js";
-import { printSyncSummary, syncCommand, syncWorkspace } from "./sync.js";
+import { installRuntime, printInstallSummary } from "../setup/install.js";
+import { syncWorkspace } from "../setup/sync.js";
+import { printSyncSummary, syncCommand } from "./sync.js";
 
 const CLONE_NOTICE = "Interactive cloning arrives in v0.2; clone repos here yourself, then run `gitnext sync`.";
 

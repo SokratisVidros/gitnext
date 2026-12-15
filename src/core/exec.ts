@@ -10,7 +10,16 @@ import { fail } from "./term.js";
 export type Binary = "git" | "gh";
 
 export const proxyDir = () => path.join(os.homedir(), ".local", "bin");
+
+/** Handoff from the proxy script: the workspace root it found, and the real binary it resolved. */
+export const ROOT_ENV = "GITNEXT_ROOT";
 export const realBinaryEnv = (name: Binary) => `GITNEXT_REAL_${name.toUpperCase()}`;
+
+/** Children re-detect their own workspace, so the proxy's root handoff stops here. */
+const childEnv = () => {
+  const { [ROOT_ENV]: _root, ...env } = process.env;
+  return env;
+};
 
 /** First `name` on PATH that is not a gitnext proxy. */
 export function findOnPath(name: Binary): string | undefined {
@@ -23,7 +32,7 @@ export function findOnPath(name: Binary): string | undefined {
 
 const resolved = new Map<Binary, string>();
 
-export function realBinary(name: Binary): string {
+function realBinary(name: Binary): string {
   const cached = resolved.get(name) ?? process.env[realBinaryEnv(name)] ?? findOnPath(name);
   if (!cached) fail(`Could not find the real \`${name}\` binary on PATH.`);
   resolved.set(name, cached);
@@ -45,7 +54,8 @@ export async function git(cwd: string, args: string[]): Promise<RunResult> {
     reject: false,
     all: true,
     stdin: "ignore",
-    env: FAN_OUT_ENV,
+    extendEnv: false,
+    env: { ...childEnv(), ...FAN_OUT_ENV },
   });
   return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
 }
@@ -58,6 +68,6 @@ export async function gitOk(cwd: string, args: string[]): Promise<string> {
 
 /** Hands the terminal to the real binary unchanged and returns its exit code. */
 export function passthrough(name: Binary, args: string[], cwd = process.cwd()): number {
-  const result = spawnSync(realBinary(name), args, { cwd, stdio: "inherit" });
+  const result = spawnSync(realBinary(name), args, { cwd, stdio: "inherit", env: childEnv() });
   return result.status ?? 1;
 }

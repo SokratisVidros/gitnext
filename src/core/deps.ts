@@ -1,10 +1,10 @@
 // Infer depends_on edges by matching what each repo provides (package/module names) with what others require.
 import path from "node:path";
-import pMap from "p-map";
 import { parse as parseToml } from "smol-toml";
 import { glob } from "tinyglobby";
 import { parse as parseYaml } from "yaml";
-import { readJson, readText } from "./files.js";
+import { mapRepos } from "./fanout.js";
+import { readJson, readParsed } from "./files.js";
 import type { Repo } from "./workspace.js";
 
 /** Ids are ecosystem-qualified (`npm:@acme/ui`, `go:github.com/acme/x`, `cargo:core`) so names never collide across languages. */
@@ -37,7 +37,7 @@ const readNpm: Reader = async (dir) => {
   const root = readJson<PackageJson>(path.join(dir, "package.json"));
   if (!root) return undefined;
   const workspaces = Array.isArray(root.workspaces) ? root.workspaces : (root.workspaces?.packages ?? []);
-  const pnpm = parseYaml(readText(path.join(dir, "pnpm-workspace.yaml")) ?? "") as { packages?: string[] } | null;
+  const pnpm = readParsed(path.join(dir, "pnpm-workspace.yaml"), (text) => parseYaml(text) as { packages?: string[] } | null);
   const files = await members(dir, [...workspaces, ...(pnpm?.packages ?? [])], "package.json");
   const pkgs = [root, ...files.map((f) => readJson<PackageJson>(f) ?? {})];
   return {
@@ -60,10 +60,7 @@ export function parseGoMod(text: string): Manifest {
   return { provides: module ? [`go:${module}`] : [], requires: requires.map((m) => `go:${m}`) };
 }
 
-const readGo: Reader = async (dir) => {
-  const text = readText(path.join(dir, "go.mod"));
-  return text === undefined ? undefined : parseGoMod(text);
-};
+const readGo: Reader = async (dir) => readParsed(path.join(dir, "go.mod"), parseGoMod);
 
 type CargoToml = {
   package?: { name?: string };
@@ -75,10 +72,7 @@ const cargoDeps = (deps: CargoDeps = {}) =>
   Object.entries(deps).map(([key, spec]) => (typeof spec === "object" && spec.package) || key);
 
 const readCargo: Reader = async (dir) => {
-  const parse = (file: string) => {
-    const text = readText(file);
-    return text === undefined ? undefined : (parseToml(text) as CargoToml);
-  };
+  const parse = (file: string) => readParsed(file, (text) => parseToml(text) as CargoToml);
   const root = parse(path.join(dir, "Cargo.toml"));
   if (!root) return undefined;
   const files = await members(dir, root.workspace?.members ?? [], "Cargo.toml");
@@ -107,7 +101,7 @@ function ownerOf(owners: Map<string, string>, id: string): string | undefined {
 }
 
 export async function inferDependencies(repos: Repo[]): Promise<Map<string, string[]>> {
-  const manifests = await pMap(repos, (r) => readManifest(r.absPath), { concurrency: 8 });
+  const manifests = await mapRepos(repos, (r) => readManifest(r.absPath));
   const owners = new Map<string, string>();
   manifests.forEach((m, i) => m.provides.forEach((id) => owners.set(id, repos[i]!.relPath)));
 
