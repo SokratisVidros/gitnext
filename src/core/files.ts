@@ -55,3 +55,15 @@ export function pruneEmptyDirs(dir: string): void {
   }
   if (fs.readdirSync(dir).length === 0) fs.rmdirSync(dir);
 }
+
+const BLOCK_END = "<!-- gitnext:end -->";
+
+/** Replaces the text between `begin` and the gitnext end marker, or appends the block; text outside it is kept. */
+export function upsertManagedBlock(current: string | undefined, body: string, begin: string): string {
+  const block = `${begin}\n${body.trim()}\n${BLOCK_END}\n`;
+  if (!current?.trim()) return block;
+  const start = current.indexOf(begin);
+  const end = current.indexOf(BLOCK_END, start);
+  if (start === -1 || end === -1) return `${current.trimEnd()}\n\n${block}`;
+  return current.slice(0, start) + block + current.slice(end + BLOCK_END.length).replace(/^\n/, "");
+}

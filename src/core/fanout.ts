@@ -1,13 +1,13 @@
 // Run work across many repos, then print results in repo order with failures summarized.
 import pMap from "p-map";
-import { git } from "./exec.js";
+import { run, type Binary } from "./exec.js";
 import { banner, pc, print, repoCount } from "./term.js";
 import type { Repo } from "./workspace.js";
 
 /** The one concurrency knob for per-repo work. Measured on 31 repos: 8 → 16 saves ~8 ms, more gains nothing. */
 export const mapRepos = <T, R>(items: T[], fn: (item: T) => Promise<R>, concurrency = 16) => pMap(items, fn, { concurrency });
 
-export type Job = [repo: Repo, args: string[]];
+export type Job = [repo: Repo, args: string[], bin?: Binary];
 
 export interface RepoRun {
   repo: Repo;
@@ -15,8 +15,8 @@ export interface RepoRun {
   output: string;
 }
 
-export async function runJob([repo, args]: Job): Promise<RepoRun> {
-  const { exitCode, output } = await git(repo.absPath, args);
+export async function runJob([repo, args, bin = "git"]: Job): Promise<RepoRun> {
+  const { exitCode, output } = await run(bin, repo.absPath, args, { display: true });
   return { repo, exitCode, output };
 }
 

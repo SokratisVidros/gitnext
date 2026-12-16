@@ -13,10 +13,24 @@ import { readText, realpath, writeText } from "../core/files.js";
 import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { GLOBALS_WITH_VALUE, TARGETING_GLOBALS } from "../shim/argv.js";
+import { GH_TOPICS } from "../shim/gh.js";
 import { HANDLERS } from "../shim/handlers.js";
 
-/** Binaries gitnext stands in front of, with the subcommands it handles in a workspace. `gh` joins in v0.2. */
-const PROXIED: Partial<Record<Binary, string[]>> = { git: Object.keys(HANDLERS) };
+interface ProxySpec {
+  /** First words the proxy hands to gitnext at a workspace root; anything else runs the real binary. */
+  handled: string[];
+  /** Options that point the binary at one specific repository, so it is never fanned out. */
+  targeting: Set<string>;
+  /** Options before the first word that take a separate value. */
+  withValue: Set<string>;
+}
+
+/** Binaries gitnext stands in front of. git is required; gh is proxied only when it is installed. */
+const PROXIED: Record<Binary, ProxySpec> = {
+  git: { handled: Object.keys(HANDLERS), targeting: TARGETING_GLOBALS, withValue: GLOBALS_WITH_VALUE },
+  gh: { handled: GH_TOPICS, targeting: new Set(), withValue: new Set() },
+};
+const BINARIES = Object.keys(PROXIED) as Binary[];
 
 const PROXY_TAG = "# gitnext proxy";
 const PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"';
@@ -61,8 +75,15 @@ const casePattern = (options: Set<string>, withValue = false) =>
  * subcommand gitnext doesn't handle, it execs the real binary directly and never starts a JS runtime.
  */
 export function proxyScript(name: Binary, real: string, fallback: string, { setup, command } = launch()): string {
-  const handled = PROXIED[name] ?? [];
+  const { handled, targeting, withValue } = PROXIED[name];
   const start = [...setup, `${ROOT_ENV}=$d ${realBinaryEnv(name)}=$REAL exec ${command} shim ${name} "$@" ;;`];
+  const cases = [
+    targeting.size ? `${casePattern(targeting, true)}) break ;;` : "",
+    withValue.size ? `${casePattern(withValue)}) skip=1 ;;` : "",
+    "-*) ;;",
+    `${handled.join("|")})\n          ${start.join("\n          ")}`,
+    "*) break ;;",
+  ].filter(Boolean);
   return `#!${shell()}
 ${PROXY_TAG} for ${name}. Regenerate with \`gitnext init\`; bypass with GITNEXT_BYPASS=1.
 REAL=${quote([real])}
@@ -76,12 +97,7 @@ while :; do
     for a in "$@"; do
       if [ -n "$skip" ]; then skip=; continue; fi
       case $a in
-        ${casePattern(TARGETING_GLOBALS, true)}) break ;;
-        ${casePattern(GLOBALS_WITH_VALUE)}) skip=1 ;;
-        -*) ;;
-        ${handled.join("|") || "''"})
-          ${start.join("\n          ")}
-        *) break ;;
+        ${cases.join("\n        ")}
       esac
     done
     exec "$REAL" "$@"
@@ -113,9 +129,9 @@ function ensurePathInRcFiles(): string[] {
   });
 }
 
-/** True when the current shell already resolves each proxied binary to the proxy. */
-const proxiesWinOnPath = () =>
-  Object.keys(PROXIED).every((name) => {
+/** True when the current shell already resolves each installed proxy's binary to the proxy. */
+const proxiesWinOnPath = (binaries: Binary[]) =>
+  binaries.every((name) => {
     const first = which.sync(name, { nothrow: true });
     return !!first && realpath(path.dirname(first)) === realpath(proxyDir());
   });
@@ -143,7 +159,8 @@ export function installRuntime({
 
   const launcher = path.join(proxyDir(), "gitnext");
   writeText(launcher, launcherScript(how), 0o755);
-  const binaries = Object.keys(PROXIED) as Binary[];
+  const binaries = BINARIES.filter((name) => name === "git" || findOnPath(name));
+  for (const name of BINARIES.filter((b) => !binaries.includes(b))) removeProxy(path.join(proxyDir(), name));
   const newProxies = binaries.some((name) => !fs.existsSync(path.join(proxyDir(), name)));
   const proxies = binaries.map((name) => {
     const file = path.join(proxyDir(), name);
@@ -151,7 +168,7 @@ export function installRuntime({
     writeText(file, proxyScript(name, real, fallback, how), 0o755);
     return file;
   });
-  return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(), newProxies };
+  return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(binaries), newProxies };
 }
 
 export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }: InstallSummary): void {
@@ -161,11 +178,15 @@ export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }:
   if (restartShell) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
 }
 
+/** Deletes a file only if gitnext wrote it. */
+function removeProxy(file: string): boolean {
+  if (!readText(file)?.includes(PROXY_TAG)) return false;
+  fs.rmSync(file);
+  return true;
+}
+
 export function uninstall(): Report<{ removed: string[]; untouched: string[] }> {
-  const removed = ["gitnext", ...Object.keys(PROXIED)]
-    .map((name) => path.join(proxyDir(), name))
-    .filter((file) => readText(file)?.includes(PROXY_TAG));
-  removed.forEach((file) => fs.rmSync(file));
+  const removed = ["gitnext", ...BINARIES].map((name) => path.join(proxyDir(), name)).filter(removeProxy);
   fs.rmSync(gitnextHome(), { recursive: true, force: true });
   removed.push(gitnextHome());
 

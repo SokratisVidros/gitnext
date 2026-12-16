@@ -6,7 +6,7 @@ import { runShim } from "./shim/index.js";
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "shim") return runShim(rest[0] === "gh" ? "gh" : "git", rest.slice(1));
-  if (command === "git") return runShim("git", rest);
+  if (command === "git" || command === "gh") return runShim(command, rest);
   const { runProgram } = await import("./program.js");
   return runProgram(argv);
 }

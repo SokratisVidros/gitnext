@@ -4,6 +4,7 @@ import path from "node:path";
 import { execa } from "execa";
 import { describe, expect, it } from "vitest";
 import { installRuntime, launch, proxyScript, resolveRealBinary, runtimePath, shell } from "../src/setup/install.js";
+import { findOnPath } from "../src/core/exec.js";
 import { writeText } from "../src/core/files.js";
 import { makeWorkspace, tempDir, write } from "./helpers.js";
 
@@ -60,6 +61,23 @@ describe("proxy script", () => {
   });
 });
 
+describe("gh proxy script", () => {
+  it("hands `gh pr` and `gh repo` to gitnext at a workspace root and runs real gh everywhere else", async () => {
+    const realGh = write(tempDir(), "gh", '#!/bin/sh\necho "real-gh $*"\n');
+    fs.chmodSync(realGh, 0o755);
+    const script = path.join(tempDir(), "gh");
+    writeText(script, proxyScript("gh", realGh, realGh, launch(false, fakeRuntime())), 0o755);
+    await expect(execa(shell(), ["-n", script])).resolves.toMatchObject({ exitCode: 0 });
+
+    const root = makeWorkspace(["api"]);
+    const proxy = async (cwd: string, ...args: string[]) => (await execa(script, args, { cwd })).stdout.trim();
+    expect(JSON.parse(await proxy(root, "pr", "status"))).toEqual({ argv: ["shim", "gh", "pr", "status"], root });
+    expect(await proxy(root, "auth", "status")).toBe("real-gh auth status");
+    expect(await proxy(root, "--version")).toBe("real-gh --version");
+    expect(await proxy(path.join(root, "api"), "pr", "status")).toBe("real-gh pr status");
+  });
+});
+
 describe("installRuntime", () => {
   it("copies the runtime, writes proxies, and adds PATH to rc files once", () => {
     const source = write(tempDir(), "cli.js", "// bundle\n");
@@ -67,7 +85,7 @@ describe("installRuntime", () => {
     const second = installRuntime({ compiled: false, source });
 
     expect(fs.readFileSync(runtimePath(false), "utf8")).toBe("// bundle\n");
-    expect(first.proxies.map((p) => path.basename(p))).toEqual(["gitnext", "git"]);
+    expect(first.proxies.map((p) => path.basename(p))).toEqual(["gitnext", "git", ...(findOnPath("gh") ? ["gh"] : [])]);
     expect(fs.statSync(first.proxies[1]!).mode & 0o111).toBeTruthy();
     expect(first.rcFiles.map((f) => path.basename(f))).toEqual([".zshrc", ".bashrc"]);
     expect(second.rcFiles).toEqual([]);

@@ -115,6 +115,7 @@ export function program(): Command {
 
   reporting(cli.command("verify").description("Preview of cross-repo E2E verification"), verifyCommand);
   cli.command("git [args...]").description("Run git across the workspace (what the git proxy calls)");
+  cli.command("gh [args...]").description("Run gh across the workspace (what the gh proxy calls)");
   reporting(cli.command("uninstall").description("Remove the proxies and ~/.gitnext"), uninstall);
   return cli;
 }

@@ -20,9 +20,9 @@ npx gitnext init      # or: bunx gitnext init
 exec $SHELL           # once, so ~/.local/bin comes first on PATH
 ```
 
-`init` finds every repository up to 5 levels deep and works out how they depend on each other from `package.json`, `go.mod` and `Cargo.toml`. It then writes `.gitnext.yaml` and the agent files, and installs a small `git` proxy in `~/.local/bin`.
+`init` finds every repository up to 5 levels deep and works out how they depend on each other from `package.json`, `go.mod` and `Cargo.toml`. It then writes `.gitnext.yaml` and the agent files, and installs small `git` and `gh` proxies in `~/.local/bin` (the `gh` one only if the GitHub CLI is installed).
 
-Requirements: macOS or Linux, git, and Node ≥ 20 or Bun.
+Requirements: macOS or Linux, git, and Node ≥ 20 or Bun. The GitHub CLI (`gh`) is optional and enables the pull request flow.
 
 Standalone binaries for macOS and Linux need neither. They are not published yet; build them with `bun run build:bin` and run `release/gitnext-<platform> init`. `init` copies the binary to `~/.gitnext/bin`, so the original can be deleted afterwards.
 
@@ -98,6 +98,27 @@ New branches start from each repo's freshly fetched base branch (`origin/main` u
 
 Need the real git anyway? `GITNEXT_BYPASS=1 git …`. If the proxy isn't first on PATH (some agent shells and GUI editors), use `gitnext git …`.
 
+### Pull requests across repos (`gh`)
+
+At the workspace root `gh` works across repos too; inside a repo it is plain `gh`. Output is always gh's own.
+
+```sh
+gh pr create --fill          # push each changed repo, open one PR per repo, link them in merge order
+gh pr checks                 # CI for every linked PR
+gh pr merge --squash         # all ready? merge upstream first, stop at the first failure
+```
+
+| Command | Across repos |
+| --- | --- |
+| `gh pr create` | Repos whose branch has commits beyond its base branch: pushes them, opens a PR against the base branch, then adds a shared `Change-Id` and the list of linked PRs (in merge order) to every description. Needs `--fill` or `--title` + `--body`. Safe to rerun: repos that already have a PR are skipped |
+| `gh pr status`, `gh pr list` | Every in-scope repo |
+| `gh pr view`, `checks`, `diff` | Repos whose current branch has an open PR |
+| `gh pr merge --merge\|--squash\|--rebase` | Checks every linked PR is mergeable first, then merges in dependency order and stops at the first failure; rerun to continue. `--auto` is refused, since it would merge out of order |
+| `gh repo clone owner/repo [dir]` | Clones, then adds the repo to `.gitnext.yaml` and the agent files |
+| `gh pr view <url>`, anything with `-R owner/repo`, every other command | Passed to the real gh unchanged |
+
+A bare PR number at the root is refused, because `#12` is a different PR in every repo: use its URL or `-R`.
+
 ## Coding agents
 
 `init` and `sync` write context files that every major agent picks up:
@@ -143,7 +164,7 @@ repos:
 | `gitnext prune [--gone] [--fetch] [--yes]` | Local branches merged into each repo's base branch; a preview unless `--yes`. Never the current, base or checked-out branches |
 | `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace |
 | `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch |
-| `gitnext git <args>` | Workspace git without relying on the PATH proxy |
+| `gitnext git <args>` / `gitnext gh <args>` | Workspace git or gh without relying on the PATH proxies |
 | `gitnext verify` | Preview of cross-repo E2E verification (not implemented yet) |
 | `gitnext uninstall` | Remove the proxies and `~/.gitnext` |
 
@@ -166,7 +187,7 @@ gitnext focus -o path | xargs -I{} make -C {} test
 
 stdout carries only data. With `-o`, errors are `{"error":{"message","hint"}}` on stderr and the exit code is non-zero. The proxied `git` keeps git's own formats (`--porcelain`, `--format`, `-z`).
 
-Coming in v0.2: `gh pr create` / `merge` across repos with linked PRs, interactive cloning from GitHub, and a local PR inbox.
+Coming next: cross-repo E2E verification (`gitnext verify`).
 
 ## Code map
 
@@ -187,8 +208,9 @@ src/
 │   ├── files.ts           read/parse/write helpers
 │   ├── term.ts            errors, colors, banners
 │   └── table.ts           aligned tables (kept off the proxy path)
-├── shim/                  workspace-mode git
+├── shim/                  workspace-mode git and gh
 │   ├── index.ts           pass-through vs fan-out decision
+│   ├── gh.ts              gh pr create/merge/status/... across repos, gh repo clone into the workspace
 │   ├── argv.ts            parse git argv, route path arguments to owning repos
 │   └── handlers.ts        subcommand → strategy table (quiet, broadcast, commit, push)
 ├── harness/               agent config files

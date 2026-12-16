@@ -201,7 +201,7 @@ describe("commitBlockers", () => {
     ).toEqual([
       "a: merge in progress",
       "b: detached HEAD",
-      "Repositories are on different branches (pass --allow-branch-mismatch to commit anyway):",
+      "Repositories are on different branches (pass --allow-branch-mismatch to go ahead anyway):",
       "  a: main",
       "  b: DETACHED",
       "  c: dev",

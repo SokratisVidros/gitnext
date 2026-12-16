@@ -55,6 +55,17 @@ From the root or any group folder, \`git\` runs across every in-scope repository
 - \`reset --hard\`, \`restore\` and \`checkout -- <path>\` only run where a path points; across all repositories they need \`--all-repos\`.
 - If \`git\` on PATH is not the gitnext proxy, use \`gitnext git <args>\`.
 
+## Pull requests across repositories
+
+From the root, \`gh\` works across repositories; inside one repository it is plain gh.
+
+- \`gh pr create --fill\` (or \`--title "..." --body "..."\`): pushes every repository whose branch has commits beyond its base branch and opens one pull request per repository, linked in merge order with a shared Change-Id. Rerunning is safe.
+- \`gh pr status\` / \`gh pr list\`: every in-scope repository. \`gh pr view\` / \`checks\` / \`diff\`: repositories whose branch has an open pull request.
+- \`gh pr merge --squash\` (or \`--merge\`, \`--rebase\`): merges only when every linked pull request is ready, upstream first, stopping at the first failure. Only when the user asks. Never \`--auto\`.
+- \`gh repo clone owner/repo [path]\` from the root or a group folder adds the repository to the workspace.
+- For one specific pull request use its URL or \`-R owner/repo\`; a bare number is refused at the root.
+- If \`gh\` on PATH is not the gitnext proxy, use \`gitnext gh <args>\`.
+
 ## gitnext commands
 
 Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one object per line), \`-o name\` or \`-o path\` (one per line). Use \`-o json\` instead of parsing tables. With \`-o\`, errors are \`{"error":{"message","hint"}}\` on stderr and the exit code is non-zero.
@@ -84,6 +95,7 @@ This workspace holds ${ws.repos.length} repositories. Run git from the workspace
 3. Edit files, then \`git add <repo>/<path>\` (or \`git add -A\`).
 4. \`git commit -m "<message>"\` commits each repository with staged changes. If a hook fails, rerun the printed \`ACTIVE_REPOS=... git commit\` command.
 5. \`git push\` pushes only repositories that have new commits.
+6. \`gh pr create --fill\` opens linked pull requests in every changed repository; \`gh pr checks\` shows their CI.
 
 Respect the Active Focus Scope in AGENTS.md: never edit or commit outside it.
 `;

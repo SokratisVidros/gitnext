@@ -7,7 +7,7 @@ import { installRuntime, printInstallSummary, type InstallSummary } from "../set
 import { syncWorkspace } from "../setup/sync.js";
 import { syncCommand, syncData, syncText, type SyncData } from "./sync.js";
 
-const CLONE_NOTICE = "Interactive cloning arrives in v0.2; clone repos here yourself, then run `gitnext sync`.";
+const CLONE_NOTICE = "Clone with `gh repo clone owner/repo` from the workspace, which adds the repo automatically, or clone with git and run `gitnext sync`.";
 
 export interface InitData extends SyncData {
   /** restartShell: the current shell still resolves `git` to the real binary until it is restarted. */

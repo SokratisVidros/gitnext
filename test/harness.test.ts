@@ -2,8 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadWorkspace } from "../src/core/workspace.js";
-import { syncHarnessFiles, upsertManagedBlock } from "../src/harness/index.js";
+import { upsertManagedBlock } from "../src/core/files.js";
+import { syncHarnessFiles } from "../src/harness/index.js";
 import { makeWorkspace, write } from "./helpers.js";
+
+const BEGIN = "<!-- gitnext:begin test -->";
 
 describe("harness files", () => {
   it("keeps the full rules in AGENTS.md and imports them elsewhere", () => {
@@ -19,7 +22,7 @@ describe("harness files", () => {
   });
 
   it("replaces only the managed block", () => {
-    const first = upsertManagedBlock("before\n", "one");
-    expect(upsertManagedBlock(`${first}after\n`, "two")).toBe(first.replace("one", "two") + "after\n");
+    const first = upsertManagedBlock("before\n", "one", BEGIN);
+    expect(upsertManagedBlock(`${first}after\n`, "two", BEGIN)).toBe(first.replace("one", "two") + "after\n");
   });
 });

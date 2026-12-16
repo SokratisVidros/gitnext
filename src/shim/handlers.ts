@@ -106,7 +106,7 @@ export function commitBlockers(targets: RepoWithState[], allowBranchMismatch: bo
   const branches = new Set(targets.map((t) => t.state.branch).filter(Boolean));
   if (branches.size > 1 && !allowBranchMismatch) {
     problems.push(
-      `Repositories are on different branches (pass --allow-branch-mismatch to commit anyway):`,
+      `Repositories are on different branches (pass --allow-branch-mismatch to go ahead anyway):`,
       ...targets.map((t) => `  ${t.repo.relPath}: ${t.state.branch ?? "DETACHED"}`),
     );
   }
@@ -147,16 +147,29 @@ async function unpushedCommits(repo: Repo): Promise<number> {
   return Number(stdout.trim()) || 0;
 }
 
-/** Repos with an upstream push when ahead; new branches push with `-u origin HEAD` when they have commits. */
-const push: Handler = async (ctx) => {
-  const hasPositional = ctx.args.some((a) => !a.startsWith("-"));
-  const planned = await mapRepos(ctx.ws.scoped, async (repo): Promise<Job | undefined> => {
-    const state = await repoState(repo);
-    if (state.upstream) return state.ahead > 0 ? [repo, gitArgs(ctx)] : undefined;
-    if (!state.branch || !(await unpushedCommits(repo))) return undefined;
-    return [repo, gitArgs(ctx, hasPositional ? ctx.args : ["-u", ...ctx.args, "origin", "HEAD"])];
+/**
+ * The `git push` a repo needs, or undefined when there is nothing to push: repos with an upstream push when
+ * ahead; new branches push with `-u origin HEAD` when they have commits.
+ */
+export async function pushArgs(repo: Repo, args: string[] = []): Promise<string[] | undefined> {
+  const state = await repoState(repo);
+  if (state.upstream) return state.ahead > 0 ? ["push", ...args] : undefined;
+  if (!state.branch || !(await unpushedCommits(repo))) return undefined;
+  const explicit = args.some((a) => !a.startsWith("-"));
+  return ["push", ...(explicit ? args : ["-u", ...args, "origin", "HEAD"])];
+}
+
+/** Plans pushes for many repos at once. */
+export async function pushJobs(repos: Repo[], args: string[] = [], globals: string[] = []): Promise<Job[]> {
+  const planned = await mapRepos(repos, async (repo) => {
+    const push = await pushArgs(repo, args);
+    return push && ([repo, [...globals, ...push]] as Job);
   });
-  const jobs = planned.filter((job) => !!job);
+  return planned.filter((job) => !!job);
+}
+
+const push: Handler = async (ctx) => {
+  const jobs = await pushJobs(ctx.ws.scoped, ctx.args, ctx.globals);
   if (!jobs.length) {
     print(pc.dim("✓ Nothing to push."));
     return 0;

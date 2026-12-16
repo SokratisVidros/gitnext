@@ -2,6 +2,7 @@
 import { passthrough, ROOT_ENV, type Binary } from "../core/exec.js";
 import { loadWorkspace, locate } from "../core/workspace.js";
 import { parseGitArgv, type GitArgv } from "./argv.js";
+import { runGh } from "./gh.js";
 import { buildContext, HANDLERS } from "./handlers.js";
 
 /** The proxy script already found the root; `gitnext git` finds it here. */
@@ -12,15 +13,18 @@ function workspaceRoot(cwd: string): string | undefined {
   return location.kind === "workspace" ? location.root : undefined;
 }
 
-/** gh joins in v0.2. Git pointed at one repo (flags or env) is never fanned out. */
-const targetsSingleRepo = (bin: Binary, parsed: GitArgv) =>
-  bin !== "git" || parsed.targetsRepo || !!process.env.GIT_DIR || !!process.env.GIT_WORK_TREE;
+/** Git pointed at one repo (flags or env) is never fanned out. */
+const targetsSingleRepo = (parsed: GitArgv) => parsed.targetsRepo || !!process.env.GIT_DIR || !!process.env.GIT_WORK_TREE;
 
 export async function runShim(bin: Binary, argv: string[], cwd = process.cwd()): Promise<number> {
+  if (bin === "gh") {
+    const root = workspaceRoot(cwd);
+    return root ? runGh(argv, root, cwd) : passthrough("gh", argv, cwd);
+  }
   const parsed = parseGitArgv(argv);
   const handler = parsed.command ? HANDLERS[parsed.command] : undefined;
-  const root = handler && !targetsSingleRepo(bin, parsed) ? workspaceRoot(cwd) : undefined;
-  if (!handler || !root) return passthrough(bin, argv, cwd);
+  const root = handler && !targetsSingleRepo(parsed) ? workspaceRoot(cwd) : undefined;
+  if (!handler || !root) return passthrough("git", argv, cwd);
 
   const ws = loadWorkspace(root, cwd);
   if (!ws.scoped.length) return passthrough(bin, argv, cwd);

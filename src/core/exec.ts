@@ -45,20 +45,33 @@ export interface RunResult {
   output: string;
 }
 
-/** Non-interactive env for fan-out: no editors, no credential prompts that would hang. */
-const FAN_OUT_ENV = { GIT_MERGE_AUTOEDIT: "no", GIT_TERMINAL_PROMPT: "0" };
+/** Non-interactive env for fan-out: no editors, prompts or spinners that would hang or garble captured output. */
+const FAN_OUT_ENV: Record<Binary, (display: boolean) => Record<string, string>> = {
+  git: () => ({ GIT_MERGE_AUTOEDIT: "no", GIT_TERMINAL_PROMPT: "0" }),
+  // gh prints tab-separated tables when piped; output shown to a person on a terminal keeps gh's terminal layout.
+  gh: (display) => ({
+    GH_PROMPT_DISABLED: "1",
+    GH_SPINNER_DISABLED: "1",
+    GH_NO_UPDATE_NOTIFIER: "1",
+    ...(display && process.stdout.isTTY ? { GH_FORCE_TTY: String(process.stdout.columns || 100), CLICOLOR_FORCE: "1" } : {}),
+  }),
+};
 
-export async function git(cwd: string, args: string[]): Promise<RunResult> {
-  const result = await execa(realBinary("git"), args, {
+/** `display`: the output is shown to the user (gh keeps its terminal look) rather than parsed. */
+export async function run(bin: Binary, cwd: string, args: string[], { display = false } = {}): Promise<RunResult> {
+  const result = await execa(realBinary(bin), args, {
     cwd,
     reject: false,
     all: true,
     stdin: "ignore",
     extendEnv: false,
-    env: { ...childEnv(), ...FAN_OUT_ENV },
+    env: { ...childEnv(), ...FAN_OUT_ENV[bin](display) },
   });
   return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
 }
+
+export const git = (cwd: string, args: string[]) => run("git", cwd, args);
+export const gh = (cwd: string, args: string[]) => run("gh", cwd, args);
 
 export async function gitOk(cwd: string, args: string[]): Promise<string> {
   const result = await git(cwd, args);
