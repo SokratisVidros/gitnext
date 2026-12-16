@@ -6,8 +6,8 @@ import { mapRepos } from "../core/fanout.js";
 import type { Item, Report } from "../core/output.js";
 import { countCommits, hasChanges, repoState } from "../core/repo-state.js";
 import { table } from "../core/table.js";
-import { pc, print } from "../core/term.js";
-import { requireWorkspace, type Repo } from "../core/workspace.js";
+import { firstLine, pc, print } from "../core/term.js";
+import { requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
 
 export type UpdateResult = "rebased" | "up-to-date" | "skipped" | "conflict" | "failed";
 
@@ -20,8 +20,6 @@ export interface RepoUpdate extends Item {
   commits: number;
   reason: string | null;
 }
-
-const firstLine = (text: string) => text.trim().split("\n")[0] ?? "";
 
 async function updateOne(repo: Repo, fetch: boolean): Promise<RepoUpdate> {
   const state = await repoState(repo);
@@ -73,8 +71,8 @@ function updateText(repos: RepoUpdate[]): void {
   print(table(["Repository", "Branch", "Base", "Result", ""], rows));
 }
 
-export async function updateCommand(options: { fetch?: boolean }): Promise<Report<{ repos: RepoUpdate[] }>> {
-  const repos = await mapRepos(requireWorkspace().scoped, (repo) => updateOne(repo, options.fetch !== false));
+export async function updateCommand(options: { fetch?: boolean }, ws: Workspace = requireWorkspace()): Promise<Report<{ repos: RepoUpdate[] }>> {
+  const repos = await mapRepos(ws.scoped, (repo) => updateOne(repo, options.fetch !== false));
   return {
     data: { repos },
     items: repos,

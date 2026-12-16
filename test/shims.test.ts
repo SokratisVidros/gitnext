@@ -2,11 +2,10 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseGitArgv, routePaths } from "../src/shim/argv.js";
-import { commitBlockers } from "../src/shim/handlers.js";
 import { runShim } from "../src/shim/index.js";
-import { parseStatus, type RepoState } from "../src/core/repo-state.js";
+import { commitBlockers, parseStatus, type RepoState } from "../src/core/repo-state.js";
 import { loadWorkspace, type Repo } from "../src/core/workspace.js";
-import { capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
+import { addOrigin, capture, commit, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
 
 const shim = (cwd: string, ...args: string[]) => capture(() => runShim("git", args, cwd));
 
@@ -170,16 +169,9 @@ describe("git shim", () => {
 
   it("pushes only repos with unpushed commits, setting upstream when missing", async () => {
     const root = makeWorkspace(["api", "web"]);
-    for (const rel of ["api", "web"]) {
-      const remote = path.join(tempDir(), `${rel}.git`);
-      gitIn(root, "init", "-q", "--bare", remote);
-      gitIn(path.join(root, rel), "remote", "add", "origin", remote);
-      gitIn(path.join(root, rel), "push", "-q", "-u", "origin", "main");
-    }
+    for (const rel of ["api", "web"]) addOrigin(path.join(root, rel));
     gitIn(path.join(root, "api"), "switch", "-q", "-c", "feature");
-    write(root, "api/f.txt", "f");
-    gitIn(path.join(root, "api"), "add", "-A");
-    gitIn(path.join(root, "api"), "commit", "-qm", "feature");
+    commit(path.join(root, "api"), "f.txt", "f", "feature");
 
     const { result, out } = await shim(root, "push");
     expect(result).toBe(0);

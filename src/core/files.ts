@@ -60,6 +60,8 @@ export function realpath(p: string): string {
   }
 }
 
+export const samePath = (a: string, b: string) => realpath(a) === realpath(b);
+
 /** Removes empty directories bottom-up below (and including) `dir`. */
 export function pruneEmptyDirs(dir: string): void {
   if (!fs.existsSync(dir)) return;

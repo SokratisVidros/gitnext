@@ -1,5 +1,5 @@
 // The commander CLI. Loaded lazily so the git proxy's hot path never pays for it.
-import { Command, CommanderError } from "commander";
+import { Command, CommanderError, Option } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { doctorCommand } from "./commands/doctor.js";
 import { focusCommand } from "./commands/focus.js";
@@ -10,9 +10,14 @@ import { treeCommand } from "./commands/tree.js";
 import { updateCommand } from "./commands/update.js";
 import { verifyCommand } from "./commands/verify.js";
 import { worktreeAdd, worktreeList, worktreeRemove } from "./commands/worktree.js";
-import { emit, outputOption, type Format, type Report } from "./core/output.js";
+import { emit, FORMATS, type Format, type Report } from "./core/output.js";
 import { fail, isMachineOutput, setMachineOutput } from "./core/term.js";
 import { uninstall } from "./setup/install.js";
+
+const outputOption = () =>
+  new Option("-o, --output <format>", "text for people; json, jsonl, name or path for agents and scripts")
+    .choices(FORMATS)
+    .env("GITNEXT_OUTPUT");
 
 // Commander hands actions untyped positional arguments followed by the options object.
 type Run = (...args: any[]) => Report | Promise<Report>;
@@ -27,7 +32,7 @@ function reporting(cmd: Command, run: Run): Command {
 }
 
 /** The -o value as typed, read before commander parses so its own usage errors can be JSON too. */
-export function requestedFormat(argv: string[]): string {
+function requestedFormat(argv: string[]): string {
   for (const [i, arg] of argv.entries()) {
     if (arg === "--") break;
     if (arg === "-o" || arg === "--output") return argv[i + 1] ?? "text";

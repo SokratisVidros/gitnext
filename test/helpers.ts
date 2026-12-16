@@ -4,7 +4,8 @@ import { stripVTControlCharacters } from "node:util";
 import { execaSync } from "execa";
 import { temporaryDirectory } from "tempy";
 import { vi } from "vitest";
-import { MARKER } from "../src/core/config.js";
+import pkg from "../package.json" with { type: "json" };
+import { configPath } from "../src/core/config.js";
 import { writeText } from "../src/core/files.js";
 
 export const tempDir = () => fs.realpathSync(temporaryDirectory());
@@ -30,20 +31,46 @@ export function makeRepo(root: string, rel: string, files: Record<string, string
 /** A workspace root with the marker and one committed repo per relPath. */
 export function makeWorkspace(rels: string[], files: Record<string, Record<string, string>> = {}): string {
   const root = tempDir();
-  fs.writeFileSync(path.join(root, MARKER), "repos: {}\n");
+  fs.writeFileSync(configPath(root), "repos: {}\n");
   for (const rel of rels) makeRepo(root, rel, files[rel]);
   return root;
 }
 
-/** Captures what gitnext prints through process.stdout (not what child processes inherit). */
-export async function capture<T>(fn: () => Promise<T>): Promise<{ result: T; out: string }> {
+/** Writes a file and commits everything in the repo. */
+export function commit(repo: string, file: string, content: string, message: string): void {
+  write(repo, file, content);
+  gitIn(repo, "add", "-A");
+  gitIn(repo, "commit", "-qm", message);
+}
+
+/** Pushes a commit to origin from a separate clone, so the workspace repo falls behind. */
+export function commitUpstream(origin: string, file: string, content: string): void {
+  const clone = path.join(tempDir(), "clone");
+  execaSync("git", ["clone", "-q", origin, clone]);
+  commit(clone, file, content, `upstream ${file}`);
+  gitIn(clone, "push", "-q");
+}
+
+/** A stand-in gitnext JS bundle: answers --version, otherwise prints how it was started. */
+export const fakeRuntime = (version = pkg.version) =>
+  write(
+    tempDir(),
+    "gitnext.mjs",
+    `const argv = process.argv.slice(2);
+console.log(argv[0] === "--version" ? ${JSON.stringify(version)} : JSON.stringify({ argv, root: process.env.GITNEXT_ROOT }));
+`,
+  );
+
+/** Captures what gitnext prints through process.stdout (not what child processes inherit); `raw` keeps ANSI codes. */
+export async function capture<T>(fn: () => Promise<T>): Promise<{ result: T; out: string; raw: string }> {
   let out = "";
   const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
     out += String(chunk);
     return true;
   });
   try {
-    return { result: await fn(), out: stripVTControlCharacters(out) };
+    const result = await fn();
+    return { result, out: stripVTControlCharacters(out), raw: out };
   } finally {
     spy.mockRestore();
   }

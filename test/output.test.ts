@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { setMachineOutput } from "../src/core/term.js";
 import { program, runProgram } from "../src/program.js";
-import { makeRepo, makeWorkspace, tempDir, write } from "./helpers.js";
+import { capture, makeRepo, makeWorkspace, tempDir, write } from "./helpers.js";
 
 const cwd = process.cwd();
 afterEach(() => {
@@ -16,17 +16,7 @@ afterEach(() => {
 /** Runs `gitnext <args>` in-process from `dir` and returns raw stdout, ANSI codes included. */
 async function gitnext(dir: string, ...args: string[]): Promise<string> {
   process.chdir(dir);
-  let out = "";
-  const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-    out += String(chunk);
-    return true;
-  });
-  try {
-    await program().exitOverride().parseAsync(args, { from: "user" });
-    return out;
-  } finally {
-    spy.mockRestore();
-  }
+  return (await capture(() => program().exitOverride().parseAsync(args, { from: "user" }))).raw;
 }
 
 /** Parses stdout as one JSON document, failing on anything else: colors, clack boxes, stray lines. */
@@ -42,14 +32,9 @@ describe("-o placement and usage errors", () => {
   it("accepts -o before the command name", async () => {
     const root = makeWorkspace(["api"]);
     process.chdir(root);
-    let out = "";
-    const spy = vi.spyOn(process.stdout, "write").mockImplementation((chunk) => ((out += String(chunk)), true));
-    try {
-      expect(await runProgram(["-o", "json", "status"])).toBe(0);
-    } finally {
-      spy.mockRestore();
-    }
-    expect(JSON.parse(out).repos[0].name).toBe("api");
+    const { result, raw } = await capture(() => runProgram(["-o", "json", "status"]));
+    expect(result).toBe(0);
+    expect(JSON.parse(raw).repos[0].name).toBe("api");
   });
 
   it("turns commander's own errors into GitnextErrors when -o asks for machine output", async () => {

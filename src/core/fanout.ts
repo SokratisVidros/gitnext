@@ -1,7 +1,7 @@
 // Run work across many repos, then print results in repo order with failures summarized.
 import pMap from "p-map";
 import { run, type Binary } from "./exec.js";
-import { banner, pc, print, repoCount } from "./term.js";
+import { banner, pc, print, relPaths, repoCount } from "./term.js";
 import type { Repo } from "./workspace.js";
 
 /** The one concurrency knob for per-repo work. Measured on 31 repos: 8 → 16 saves ~8 ms, more gains nothing. */
@@ -25,7 +25,7 @@ export const fanOut = (jobs: Job[], concurrency?: number): Promise<RepoRun[]> =>
 export const failedRuns = (runs: RepoRun[]) => runs.filter((r) => r.exitCode !== 0);
 export const exitCode = (runs: RepoRun[]) => (failedRuns(runs).length ? 1 : 0);
 
-export interface ReportOptions {
+interface ReportOptions {
   /** Footer for repos that succeeded silently, e.g. "clean repo(s) hidden". */
   quietLabel?: string;
   quietCount?: number;
@@ -46,6 +46,6 @@ export function report(runs: RepoRun[], { quietLabel = "repo(s) with no output",
   if (quiet) print(pc.dim(`✓ ${quiet} ${quietLabel}`));
 
   const failed = failedRuns(runs);
-  if (failed.length) print(pc.red(`✗ Failed in ${repoCount(failed.length)}: ${failed.map((r) => r.repo.relPath).join(", ")}`));
+  if (failed.length) print(pc.red(`✗ Failed in ${repoCount(failed.length)}: ${relPaths(failed.map((r) => r.repo))}`));
   return exitCode(runs);
 }

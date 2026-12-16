@@ -4,8 +4,7 @@ import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { locate } from "../core/workspace.js";
 import { installRuntime, printInstallSummary, type InstallSummary } from "../setup/install.js";
-import { syncWorkspace } from "../setup/sync.js";
-import { syncData, syncText, type SyncData } from "./sync.js";
+import { syncData, syncText, syncWorkspace, type SyncData } from "../setup/sync.js";
 
 export interface InitData extends SyncData {
   /** restartShell: the current shell still resolves `git` to the real binary until it is restarted. */

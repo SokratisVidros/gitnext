@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { worktreeAdd } from "../src/commands/worktree.js";
 import { resolveBase } from "../src/core/base.js";
 import { loadWorkspace } from "../src/core/workspace.js";
-import { addOrigin, capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
+import { addOrigin, capture, commit, commitUpstream, gitIn, makeWorkspace, write } from "./helpers.js";
 
 const repoOf = (root: string, rel: string) => loadWorkspace(root).repos.find((r) => r.relPath === rel)!;
 
@@ -23,16 +23,8 @@ describe("base branch", () => {
   it("starts new worktree branches from freshly fetched origin base, without tracking it", async () => {
     const root = makeWorkspace(["api"]);
     const api = path.join(root, "api");
-    const origin = addOrigin(api);
-    const clone = path.join(tempDir(), "clone");
-    gitIn(tempDir(), "clone", "-q", origin, clone);
-    write(clone, "upstream.txt", "theirs");
-    gitIn(clone, "add", "-A");
-    gitIn(clone, "commit", "-qm", "upstream");
-    gitIn(clone, "push", "-q");
-    write(api, "local.txt", "unpushed");
-    gitIn(api, "add", "-A");
-    gitIn(api, "commit", "-qm", "unpushed");
+    commitUpstream(addOrigin(api), "upstream.txt", "theirs");
+    commit(api, "local.txt", "unpushed", "unpushed");
 
     const { result } = await capture(() => worktreeAdd("feat/x", {}, loadWorkspace(root)));
     const dir = result.data.repos[0]!.path;

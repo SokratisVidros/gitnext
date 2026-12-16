@@ -37,5 +37,7 @@ export function matchesPattern(repo: Repo, pattern: string): boolean {
   return repo.name === p || repo.relPath === p || repo.relPath.startsWith(`${p}/`);
 }
 
+export const unmatchedPatterns = (repos: Repo[], patterns: string[]) => patterns.filter((p) => !repos.some((r) => matchesPattern(r, p)));
+
 export const inFocus = (repos: Repo[], patterns: string[]) =>
   patterns.length ? repos.filter((r) => patterns.some((p) => matchesPattern(r, p))) : repos;

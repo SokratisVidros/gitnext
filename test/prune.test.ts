@@ -1,17 +1,11 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { pruneCommand } from "../src/commands/prune.js";
-import { addOrigin, capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
+import { loadWorkspace } from "../src/core/workspace.js";
+import { addOrigin, capture, commit, gitIn, makeWorkspace, tempDir } from "./helpers.js";
 
-async function prune(root: string, options: Parameters<typeof pruneCommand>[0] = {}) {
-  const cwd = process.cwd();
-  process.chdir(root);
-  try {
-    return (await capture(() => pruneCommand(options))).result;
-  } finally {
-    process.chdir(cwd);
-  }
-}
+const prune = async (root: string, options: Parameters<typeof pruneCommand>[0] = {}) =>
+  (await capture(() => pruneCommand(options, loadWorkspace(root)))).result;
 
 const branches = (repo: string) => gitIn(repo, "branch", "--format=%(refname:short)").split("\n").sort();
 
@@ -23,9 +17,7 @@ describe("gitnext prune", () => {
     gitIn(api, "branch", "in-worktree");
     gitIn(api, "worktree", "add", "-q", path.join(tempDir(), "wt"), "in-worktree");
     gitIn(api, "switch", "-qc", "unmerged");
-    write(api, "x.txt", "x");
-    gitIn(api, "add", "-A");
-    gitIn(api, "commit", "-qm", "wip");
+    commit(api, "x.txt", "x", "wip");
     gitIn(api, "switch", "-qc", "current", "main");
 
     const preview = await prune(root);
@@ -43,9 +35,7 @@ describe("gitnext prune", () => {
     const web = path.join(root, "web");
     addOrigin(web);
     gitIn(web, "switch", "-qc", "shipped");
-    write(web, "y.txt", "y");
-    gitIn(web, "add", "-A");
-    gitIn(web, "commit", "-qm", "shipped");
+    commit(web, "y.txt", "y", "shipped");
     gitIn(web, "push", "-q", "-u", "origin", "shipped");
     gitIn(web, "switch", "-q", "main");
     gitIn(web, "push", "-q", "origin", "--delete", "shipped");

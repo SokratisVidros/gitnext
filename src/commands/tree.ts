@@ -2,22 +2,16 @@ import { git } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import { inFocus } from "../core/focus.js";
 import { orderData, repoItem, type OrderData, type RepoItem, type Report } from "../core/output.js";
-import { describeChanges, hasChanges, repoState } from "../core/repo-state.js";
+import { describeChanges, hasChanges, repoState, type RepoState } from "../core/repo-state.js";
 import { table } from "../core/table.js";
 import { pc, print } from "../core/term.js";
 import { requireWorkspace, type Repo } from "../core/workspace.js";
 
-export interface RepoStatus extends RepoItem {
+export interface RepoStatus extends RepoItem, Pick<RepoState, "ahead" | "behind" | "staged" | "unstaged" | "untracked" | "conflicted"> {
   inFocus: boolean;
   branch: string | null;
   head: { oid: string; subject: string } | null;
   upstream: string | null;
-  ahead: number;
-  behind: number;
-  staged: number;
-  unstaged: number;
-  untracked: number;
-  conflicted: number;
   /** In-progress merge, rebase, cherry-pick or revert. */
   operation: string | null;
   clean: boolean;
@@ -32,14 +26,14 @@ export interface StatusData extends OrderData {
 async function repoStatus(repo: Repo, focused: boolean): Promise<RepoStatus> {
   const [state, log] = await Promise.all([repoState(repo), git(repo.absPath, ["log", "-1", "--format=%H%x00%s"])]);
   const [oid, subject = ""] = log.exitCode === 0 ? log.stdout.trim().split("\0") : [];
-  const { branch, upstream, operation, ahead, behind, staged, unstaged, untracked, conflicted } = state;
+  const { branch, upstream, operation, oid: _, ...counts } = state;
   return {
     ...repoItem(repo),
     inFocus: focused,
     branch: branch ?? null,
     head: oid ? { oid, subject } : null,
     upstream: upstream ?? null,
-    ...{ ahead, behind, staged, unstaged, untracked, conflicted },
+    ...counts,
     operation: operation ?? null,
     clean: !hasChanges(state) && !operation,
   };

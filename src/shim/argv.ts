@@ -78,7 +78,7 @@ function positionalTarget(command: string, abs: string, ws: Workspace): PathTarg
   return fs.existsSync(abs) || target?.kind === "inside" ? target : undefined;
 }
 
-export interface Routing {
+interface Routing {
   routes: Map<Repo, string[]>;
   /** A folder argument covered several repos, so this is effectively a broadcast. */
   spansFolders: boolean;

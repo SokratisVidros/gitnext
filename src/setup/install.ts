@@ -8,8 +8,8 @@ import { execaSync } from "execa";
 import { parse, quote } from "shell-quote";
 import which from "which";
 import { MARKER } from "../core/config.js";
-import { findOnPath, proxyDir, realBinaryEnv, ROOT_ENV, type Binary } from "../core/exec.js";
-import { readText, realpath, tilde, writeText } from "../core/files.js";
+import { findOnPath, isProxyDir, pathDirs, proxyDir, realBinaryEnv, ROOT_ENV, type Binary } from "../core/exec.js";
+import { readText, samePath, tilde, writeText } from "../core/files.js";
 import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { GLOBALS_WITH_VALUE, TARGETING_GLOBALS } from "../shim/argv.js";
@@ -30,7 +30,7 @@ const PROXIED: Record<Binary, ProxySpec> = {
   git: { handled: Object.keys(HANDLERS), targeting: TARGETING_GLOBALS, withValue: GLOBALS_WITH_VALUE },
   gh: { handled: GH_TOPICS, targeting: new Set(), withValue: new Set() },
 };
-export const BINARIES = Object.keys(PROXIED) as Binary[];
+const BINARIES = Object.keys(PROXIED) as Binary[];
 
 const PROXY_TAG = "# gitnext proxy";
 export const PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"';
@@ -39,12 +39,12 @@ const RC_FILES = [".zshrc", ".bashrc"];
 
 const gitnextHome = () => path.join(os.homedir(), ".gitnext");
 /** True inside a `bun build --compile` binary, whose entry point lives in its embedded /$bunfs/ filesystem. */
-export const isCompiled = () => !!process.argv[1]?.startsWith("/$bunfs/");
+const isCompiled = () => !!process.argv[1]?.startsWith("/$bunfs/");
 export const runtimePath = (compiled = isCompiled()) => path.join(gitnextHome(), "bin", compiled ? "gitnext" : "gitnext.mjs");
-export const launcherPath = () => path.join(proxyDir(), "gitnext");
+const launcherPath = () => path.join(proxyDir(), "gitnext");
 export const proxyPath = (name: Binary) => path.join(proxyDir(), name);
 /** git always; gh only when it is installed. */
-export const wantedBinaries = () => BINARIES.filter((name) => name === "git" || findOnPath(name));
+const wantedBinaries = () => BINARIES.filter((name) => name === "git" || findOnPath(name));
 export const shell = () => (fs.existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh");
 
 /** On macOS /usr/bin/git is an xcrun stub that costs ~5ms per call; point at the real one. */
@@ -56,7 +56,7 @@ export function resolveRealBinary(name: Binary): { real: string; fallback: strin
 }
 
 /** How the proxies start gitnext: shell lines to run first, then the command to exec. */
-export interface Launch {
+interface Launch {
   setup: string[];
   command: string;
 }
@@ -115,7 +115,7 @@ const launcherScript = ({ setup, command }: Launch) => [`#!/bin/sh`, `${PROXY_TA
 
 /** Copies via a temp file and rename, so a running gitnext binary is never overwritten in place. */
 function persist(source: string, target: string): void {
-  if (realpath(source) === realpath(target)) return;
+  if (samePath(source, target)) return;
   const temp = `${target}.${process.pid}.tmp`;
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(source, temp, fs.constants.COPYFILE_FICLONE);
@@ -132,35 +132,18 @@ function proxyFiles(how: Launch, binaries: Binary[], real = resolveRealBinary): 
   return new Map([[launcherPath(), launcherScript(how)], ...proxies]);
 }
 
-/** The installed runtime under ~/.gitnext/bin, which may differ from the gitnext that is running. */
-export function installedRuntime(): { path: string; compiled: boolean } | undefined {
-  return [true, false].map((compiled) => ({ path: runtimePath(compiled), compiled })).find((r) => fs.existsSync(r.path));
-}
-
 /** A value an install script recorded, e.g. `REAL=` or `JS=`, unquoted. */
-export function recorded(script: string | undefined, assignment: RegExp): string | undefined {
+function recorded(script: string | undefined, assignment: RegExp): string | undefined {
   const value = script && assignment.exec(script)?.[1];
   const word = value ? parse(value)[0] : undefined;
   return typeof word === "string" ? word : undefined;
 }
-export const RECORDED = { js: /^JS=(.+)$/m, real: /^REAL=(.+)$/m, fallback: /\|\| REAL=(.+)$/m };
+const RECORDED = { js: /^JS=(.+)$/m, real: /^REAL=(.+)$/m, fallback: /\|\| REAL=(.+)$/m };
 
-/**
- * What this gitnext version would write, given the paths the current files recorded. A difference means the files
- * were written by another version and `gitnext init` would change them.
- */
-export function expectedProxyFiles(runtime: { path: string; compiled: boolean }): Map<string, string> {
-  const js = recorded(readText(launcherPath()), RECORDED.js) ?? process.execPath;
-  const real = (name: Binary) => {
-    const script = readText(proxyPath(name));
-    const binary = recorded(script, RECORDED.real);
-    return binary ? { real: binary, fallback: recorded(script, RECORDED.fallback) ?? binary } : resolveRealBinary(name);
-  };
-  return proxyFiles(launch(runtime.compiled, runtime.path, js), wantedBinaries(), real);
-}
+const rcPaths = () => RC_FILES.map((rc) => path.join(os.homedir(), rc));
 
 function ensurePathInRcFiles(): string[] {
-  return RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => {
+  return rcPaths().filter((file) => {
     const current = readText(file) ?? "";
     if (current.includes(PATH_TAG)) return false;
     fs.appendFileSync(file, `${current && !current.endsWith("\n") ? "\n" : ""}\n${PATH_TAG}\n${PATH_LINE}\n`);
@@ -168,18 +151,85 @@ function ensurePathInRcFiles(): string[] {
   });
 }
 
+const rcFilesWithPath = () => rcPaths().filter((file) => readText(file)?.includes(PATH_TAG));
+
 /** What the shell runs for `name`: the first match on PATH, proxy or not. */
-export const firstOnPath = (name: string) => which.sync(name, { nothrow: true }) ?? undefined;
-export const isInProxyDir = (file: string | undefined) => !!file && realpath(path.dirname(file)) === realpath(proxyDir());
+const firstOnPath = (name: Binary) => which.sync(name, { nothrow: true }) ?? undefined;
+const winsOnPath = (name: Binary) => {
+  const first = firstOnPath(name);
+  return !!first && isProxyDir(path.dirname(first));
+};
 
 /** True when the current shell already resolves each installed proxy's binary to the proxy. */
-const proxiesWinOnPath = (binaries: Binary[]) => binaries.every((name) => isInProxyDir(firstOnPath(name)));
-export const proxyDirOnPath = () => (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && realpath(dir) === realpath(proxyDir()));
+const proxiesWinOnPath = (binaries: Binary[]) => binaries.every(winsOnPath);
 
-/** Shell rc files that carry gitnext's PATH line. */
-export const rcFilesWithPath = () => RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => readText(file)?.includes(PATH_TAG));
+export interface ProxyState {
+  name: Binary;
+  path: string;
+  /** git always; gh when it is installed. */
+  wanted: boolean;
+  present: boolean;
+  /** Written by gitnext, so safe to replace. */
+  ours: boolean;
+  real?: string;
+  fallback?: string;
+  /** Exactly what this version of `gitnext init` would write, given the paths it recorded. */
+  current: boolean;
+}
 
-export interface InstallResult {
+export interface InstallState {
+  /** Under ~/.gitnext/bin; may differ from the gitnext that is running. `js` is the runtime a bundle was installed with. */
+  runtime?: { path: string; compiled: boolean; js?: string };
+  launcher: { path: string; ours: boolean };
+  proxies: ProxyState[];
+  path: {
+    dir: string;
+    dirOnPath: boolean;
+    /** Installed proxies whose binary resolves to something else first, and what. */
+    losing: { name: Binary; runs?: string }[];
+    checked: Binary[];
+    rcFiles: string[];
+  };
+}
+
+/** Everything `gitnext doctor` needs to judge the install, read without changing anything. */
+export function inspectInstall(): InstallState {
+  const runtime = [true, false].map((compiled) => ({ path: runtimePath(compiled), compiled })).find((r) => fs.existsSync(r.path));
+  const launcher = readText(launcherPath());
+  const js = recorded(launcher, RECORDED.js);
+  const wanted = wantedBinaries();
+  const scripts = new Map(BINARIES.map((name) => [name, readText(proxyPath(name))]));
+  const recordedReal = (name: Binary) => {
+    const real = recorded(scripts.get(name), RECORDED.real);
+    return real ? { real, fallback: recorded(scripts.get(name), RECORDED.fallback) ?? real } : resolveRealBinary(name);
+  };
+  const expected = runtime && proxyFiles(launch(runtime.compiled, runtime.path, js ?? process.execPath), wanted, recordedReal);
+
+  const proxies = BINARIES.map((name): ProxyState => {
+    const script = scripts.get(name);
+    const real = recorded(script, RECORDED.real);
+    return {
+      name,
+      path: proxyPath(name),
+      wanted: wanted.includes(name),
+      present: script !== undefined,
+      ours: !!script?.includes(PROXY_TAG),
+      real,
+      fallback: recorded(script, RECORDED.fallback) ?? real,
+      current: script === expected?.get(proxyPath(name)),
+    };
+  });
+  const checked = proxies.filter((p) => p.wanted && p.ours).map((p) => p.name);
+  const losing = checked.filter((name) => !winsOnPath(name)).map((name) => ({ name, runs: firstOnPath(name) }));
+  return {
+    runtime: runtime && { ...runtime, js: runtime.compiled ? undefined : js },
+    launcher: { path: launcherPath(), ours: !!launcher?.includes(PROXY_TAG) },
+    proxies,
+    path: { dir: proxyDir(), dirOnPath: pathDirs().some(isProxyDir), losing, checked, rcFiles: rcFilesWithPath() },
+  };
+}
+
+interface InstallResult {
   runtime: string;
   proxies: string[];
   rcFiles: string[];
@@ -218,7 +268,7 @@ export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }:
 }
 
 /** Only files gitnext wrote are ever deleted. */
-export const isProxy = (file: string) => !!readText(file)?.includes(PROXY_TAG);
+const isProxy = (file: string) => !!readText(file)?.includes(PROXY_TAG);
 
 export function uninstall(): Report<{ removed: string[]; untouched: string[] }> {
   const removed = [launcherPath(), ...BINARIES.map(proxyPath)].filter(isProxy);

@@ -5,12 +5,10 @@ import { missingBase, resolveBase, type Base } from "../core/base.js";
 import { gh, passthrough } from "../core/exec.js";
 import { failedRuns, fanOut, mapRepos, report, runJob, type RepoRun } from "../core/fanout.js";
 import { upsertManagedBlock } from "../core/files.js";
-import { countCommits, repoState, type RepoState } from "../core/repo-state.js";
-import { fail, pc, print, repoCount } from "../core/term.js";
+import { commitBlockers, countCommits, pushJobs, repoState, type RepoWithState } from "../core/repo-state.js";
+import { fail, pc, print, relPaths, repoCount } from "../core/term.js";
 import { loadWorkspace, topologicalOrder, type Repo, type Workspace } from "../core/workspace.js";
-import { syncWorkspace } from "../setup/sync.js";
 import { hasFlag, takeFlag } from "./argv.js";
-import { commitBlockers, pushJobs } from "./handlers.js";
 
 interface GhContext {
   ws: Workspace;
@@ -52,11 +50,14 @@ async function openPrs(repos: Repo[]): Promise<Pr[]> {
 /** Repos on a branch other than their base branch: the only ones with a pull request to find. Local git only. */
 async function onFeatureBranch(repos: Repo[]): Promise<Repo[]> {
   const found = await mapRepos(repos, async (repo) => {
-    const [state, base] = await Promise.all([repoState(repo), resolveBase(repo)]);
+    const [state, base] = await Promise.all([repoState(repo, { untracked: false }), resolveBase(repo)]);
     return state.branch && state.branch !== base?.branch ? repo : undefined;
   });
   return found.filter((repo): repo is Repo => !!repo);
 }
+
+/** Open pull requests for the branch each repo has checked out, upstream first. */
+const linkedPrs = async (repos: Repo[]) => inMergeOrder(await openPrs(await onFeatureBranch(repos)));
 
 /** `owner/repo#12`, from the PR URL. */
 const prName = (pr: Pr) => pr.url.replace(/^https?:\/\/[^/]+\//, "").replace("/pull/", "#");
@@ -82,15 +83,15 @@ const linkedOnly: GhHandler = async (ctx) => {
   if (ctx.sub === "checks" && hasFlag(ctx.args, "--watch")) {
     fail("`gh pr checks --watch` redraws the screen, so it can't be combined across repositories.", "Run it inside one repository, or rerun `gh pr checks` here.");
   }
-  const prs = await openPrs(await onFeatureBranch(ctx.ws.scoped));
+  const prs = await linkedPrs(ctx.ws.scoped);
   if (!prs.length) return noPrs();
-  const runs = await fanOut(inMergeOrder(prs).map((pr) => [pr.repo, ["pr", ctx.sub, String(pr.number), ...ctx.args], "gh"]));
+  const runs = await fanOut(prs.map((pr) => [pr.repo, ["pr", ctx.sub, String(pr.number), ...ctx.args], "gh"]));
   const pending = ctx.sub === "checks" ? runs.filter((r) => r.exitCode === CHECKS_PENDING) : [];
   const code = report(
     runs.map((r) => (pending.includes(r) ? { ...r, exitCode: 0 } : r)),
     { quietLabel: "repo(s) without a pull request for this branch", quietCount: ctx.ws.scoped.length - prs.length },
   );
-  if (pending.length) print(pc.yellow(`… Checks still running in: ${pending.map((r) => r.repo.relPath).join(", ")}`));
+  if (pending.length) print(pc.yellow(`… Checks still running in: ${relPaths(pending.map((r) => r.repo))}`));
   return code || (pending.length ? CHECKS_PENDING : 0);
 };
 
@@ -105,18 +106,14 @@ const CONTENT_FLAGS = ["-f", "--fill", "--fill-first", "--fill-verbose"];
 const LINK_BEGIN = "<!-- gitnext:begin (linked pull requests; kept up to date by gitnext) -->";
 const CHANGE_ID = /Change-Id: (I[0-9a-f]{40})/;
 
-interface Target {
-  repo: Repo;
-  state: RepoState;
-  base: Base;
-}
+type Target = RepoWithState & { base: Base };
 
 /** Repos whose branch has commits that are not on its base branch. */
 async function changedRepos(repos: Repo[]): Promise<{ targets: Target[]; noBase: string[] }> {
   const targets: Target[] = [];
   const noBase: string[] = [];
   await mapRepos(repos, async (repo) => {
-    const [state, base] = await Promise.all([repoState(repo), resolveBase(repo)]);
+    const [state, base] = await Promise.all([repoState(repo, { untracked: false }), resolveBase(repo)]);
     if (!base) noBase.push(`${repo.relPath}: ${missingBase(repo)}`);
     else if (state.branch !== base.branch && (await countCommits(repo, `${base.ref}..HEAD`))) targets.push({ repo, state, base });
   });
@@ -161,8 +158,7 @@ const create: GhHandler = async (ctx) => {
   if (blockers.length) fail(`Refusing to open pull requests:\n${blockers.join("\n")}`);
 
   // gh does not push when it runs non-interactively, so every branch goes up first; nothing opens if a push fails.
-  const known = new Map(targets.map((t) => [t.repo, t.state]));
-  const pushes = await fanOut(await pushJobs(targets.map((t) => t.repo), [], [], known), 4);
+  const pushes = await fanOut(await pushJobs(targets), 4);
   if (failedRuns(pushes).length) return report(pushes);
 
   const existing = await openPrs(targets.map((t) => t.repo));
@@ -200,9 +196,8 @@ const merge: GhHandler = async (ctx) => {
   if (hasFlag(ctx.args, "--auto")) {
     fail("--auto lets each pull request merge as soon as its own checks pass, out of dependency order.", "Merge without --auto, or run it inside one repository.");
   }
-  const prs = await openPrs(await onFeatureBranch(ctx.ws.scoped));
-  if (!prs.length) return noPrs();
-  const ordered = inMergeOrder(prs);
+  const ordered = await linkedPrs(ctx.ws.scoped);
+  if (!ordered.length) return noPrs();
 
   const admin = hasFlag(ctx.args, "--admin");
   const notReady = ordered.filter((pr) => pr.isDraft || !(MERGEABLE.has(pr.mergeStateStatus) || (admin && ["BLOCKED", "BEHIND"].includes(pr.mergeStateStatus))));
@@ -232,6 +227,7 @@ const merge: GhHandler = async (ctx) => {
 const cloneIntoWorkspace: GhHandler = async (ctx) => {
   const code = passthrough("gh", ctx.argv, ctx.cwd);
   if (code !== 0) return code;
+  const { syncWorkspace } = await import("../setup/sync.js");
   const { changed } = await syncWorkspace(ctx.ws.root);
   print(pc.dim(`gitnext: workspace synced${changed.length ? ` (updated ${changed.join(", ")})` : ""}`));
   return 0;

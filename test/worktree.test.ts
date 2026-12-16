@@ -5,15 +5,12 @@ import { defaultWorktreeDir, listWorkspaces, worktreeAdd, worktreeRemove } from 
 import { loadWorkspace } from "../src/core/workspace.js";
 import { capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
 
-const add = async (root: string, branch: string, dir?: string) => {
-  const { result } = await capture(() => worktreeAdd(branch, { dir }, loadWorkspace(root)));
-  return { result: result.data.path, report: result };
-};
+const add = async (root: string, branch: string, dir?: string) => (await capture(() => worktreeAdd(branch, { dir }, loadWorkspace(root)))).result.data.path;
 
 describe("gitnext worktree", () => {
   it("adds, lists and removes a workspace that mirrors the nested layout", async () => {
     const root = makeWorkspace(["packages/shared", "services/billing/api"]);
-    const { result: target } = await add(root, "feat/login");
+    const target = await add(root, "feat/login");
 
     expect(target).toBe(defaultWorktreeDir(root, "feat/login"));
     expect(path.basename(target)).toBe(`${path.basename(root)}--feat-login`);
@@ -34,7 +31,7 @@ describe("gitnext worktree", () => {
   it("only includes focused repos", async () => {
     const root = makeWorkspace(["apps/web", "services/api"]);
     write(root, ".gitnext-focus", "services\n");
-    const { result: target } = await add(root, "only-api");
+    const target = await add(root, "only-api");
     expect(fs.existsSync(path.join(target, "services/api"))).toBe(true);
     expect(fs.existsSync(path.join(target, "apps/web"))).toBe(false);
   });
@@ -52,7 +49,7 @@ describe("gitnext worktree", () => {
 
   it("refuses to remove a workspace with uncommitted changes unless forced", async () => {
     const root = makeWorkspace(["api", "web"]);
-    const { result: target } = await add(root, "wip");
+    const target = await add(root, "wip");
     write(target, "web/scratch.txt", "draft");
 
     await expect(worktreeRemove(target, {}, loadWorkspace(root))).rejects.toThrow("Uncommitted changes in: web");

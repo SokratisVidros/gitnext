@@ -2,7 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runShim } from "../src/shim/index.js";
-import { addOrigin, capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
+import { readText } from "../src/core/files.js";
+import { addOrigin, capture, commit, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
 
 const FAKE_GH = path.join(import.meta.dirname, "fake-gh.mjs");
 fs.chmodSync(FAKE_GH, 0o755);
@@ -19,7 +20,7 @@ beforeEach(() => {
 
 const gh = (cwd: string, ...args: string[]) => capture(() => runShim("gh", args, cwd));
 const calls = () =>
-  (fs.existsSync(path.join(ghDir, "calls.jsonl")) ? fs.readFileSync(path.join(ghDir, "calls.jsonl"), "utf8") : "")
+  (readText(path.join(ghDir, "calls.jsonl")) ?? "")
     .split("\n")
     .filter(Boolean)
     .map((line) => JSON.parse(line) as { repo: string; args: string[] });
@@ -34,9 +35,7 @@ function workspace(): string {
   for (const rel of ["libs/core", "apps/web"]) {
     const repo = path.join(root, rel);
     gitIn(repo, "switch", "-qc", "feat/x");
-    write(repo, "change.txt", rel);
-    gitIn(repo, "add", "-A");
-    gitIn(repo, "commit", "-qm", `change ${rel}`);
+    commit(repo, "change.txt", rel, `change ${rel}`);
   }
   return root;
 }

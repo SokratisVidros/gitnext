@@ -1,35 +1,15 @@
 import path from "node:path";
-import { execaSync } from "execa";
 import { describe, expect, it } from "vitest";
 import { updateCommand, type RepoUpdate } from "../src/commands/update.js";
+import { loadWorkspace } from "../src/core/workspace.js";
 import { runShim } from "../src/shim/index.js";
-import { addOrigin, capture, gitIn, makeWorkspace, tempDir, write } from "./helpers.js";
+import { addOrigin, capture, commit as commitAs, commitUpstream, gitIn, makeWorkspace, write } from "./helpers.js";
 
-/** Pushes a commit to origin from a separate clone, so the workspace repo falls behind. */
-function commitUpstream(origin: string, file: string, content: string): void {
-  const clone = path.join(tempDir(), "clone");
-  execaSync("git", ["clone", "-q", origin, clone]);
-  write(clone, file, content);
-  gitIn(clone, "add", "-A");
-  gitIn(clone, "commit", "-qm", `upstream ${file}`);
-  gitIn(clone, "push", "-q");
-}
-
-function commit(repo: string, file: string, content: string): void {
-  write(repo, file, content);
-  gitIn(repo, "add", "-A");
-  gitIn(repo, "commit", "-qm", `local ${file}`);
-}
+const commit = (repo: string, file: string, content: string) => commitAs(repo, file, content, `local ${file}`);
 
 async function update(root: string, fetch = true): Promise<Record<string, RepoUpdate>> {
-  const cwd = process.cwd();
-  process.chdir(root);
-  try {
-    const { result } = await capture(() => updateCommand({ fetch }));
-    return Object.fromEntries(result.data.repos.map((r) => [r.name, r]));
-  } finally {
-    process.chdir(cwd);
-  }
+  const { result } = await capture(() => updateCommand({ fetch }, loadWorkspace(root)));
+  return Object.fromEntries(result.data.repos.map((r) => [r.name, r]));
 }
 
 describe("gitnext update", () => {

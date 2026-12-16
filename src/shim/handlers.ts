@@ -4,12 +4,12 @@ import path from "node:path";
 import { quote } from "shell-quote";
 import { FOCUS_ENV } from "../core/focus.js";
 import { exitCode, failedRuns, fanOut, mapRepos, report, runJob, type Job } from "../core/fanout.js";
-import { countCommits, needsAttention, repoState, repoStates, type RepoState, type RepoWithState } from "../core/repo-state.js";
-import { fail, pc, print, repoCount } from "../core/term.js";
-import type { Repo, Workspace } from "../core/workspace.js";
+import { commitBlockers, needsAttention, pushJobs, repoState, repoStates } from "../core/repo-state.js";
+import { fail, lines, pc, print, relPaths, repoCount } from "../core/term.js";
+import type { Workspace } from "../core/workspace.js";
 import { routePaths, takeFlag, type GitArgv } from "./argv.js";
 
-export interface ShimContext {
+interface ShimContext {
   ws: Workspace;
   cwd: string;
   globals: string[];
@@ -34,7 +34,7 @@ function plan(ctx: ShimContext): Plan {
   const routing = routePaths(ctx.command, ctx.args, ctx.cwd, ctx.ws);
   if (!routing) return { jobs: ctx.ws.scoped.map((repo) => [repo, gitArgs(ctx)]), precise: false };
   if (routing.outOfScope.length) {
-    fail(`Outside the active focus: ${routing.outOfScope.map((r) => r.relPath).join(", ")}`, "Run `gitnext focus` to see the scope.");
+    fail(`Outside the active focus: ${relPaths(routing.outOfScope)}`, "Run `gitnext focus` to see the scope.");
   }
   return { jobs: [...routing.routes].map(([repo, args]) => [repo, gitArgs(ctx, args)]), precise: !routing.spansFolders };
 }
@@ -87,7 +87,7 @@ const quiet =
     if (!machine) return report(runs, { quietLabel: "clean repo(s) hidden", quietCount: planned.length - runs.length });
 
     for (const run of runs) {
-      for (const line of run.output.split("\n").filter(Boolean)) print(`${run.repo.relPath}: ${line}`);
+      for (const line of lines(run.output)) print(`${run.repo.relPath}: ${line}`);
     }
     return exitCode(runs);
   };
@@ -95,29 +95,13 @@ const quiet =
 const MESSAGE_FLAGS = /^(-[a-zA-Z]*[mFC]|--message|--file|--reuse-message|--fixup|--squash|--no-edit)/;
 const STAGE_ALL = /^(--all$|-[a-zA-Z]*a)/;
 
-/** Problems that make a cross-repo commit unsafe. Empty means go. */
-export function commitBlockers(targets: RepoWithState[], allowBranchMismatch: boolean): string[] {
-  const problems = targets.flatMap(({ repo, state }) => [
-    ...(state.operation ? [`${repo.relPath}: ${state.operation} in progress`] : []),
-    ...(state.branch ? [] : [`${repo.relPath}: detached HEAD`]),
-  ]);
-  const branches = new Set(targets.map((t) => t.state.branch).filter(Boolean));
-  if (branches.size > 1 && !allowBranchMismatch) {
-    problems.push(
-      `Repositories are on different branches (pass --allow-branch-mismatch to go ahead anyway):`,
-      ...targets.map((t) => `  ${t.repo.relPath}: ${t.state.branch ?? "DETACHED"}`),
-    );
-  }
-  return problems;
-}
-
 const commit: Handler = async (ctx) => {
   if (!ctx.args.some((a) => MESSAGE_FLAGS.test(a))) {
     fail("Committing across repositories needs a message.", 'Use `git commit -m "<message>"`.');
   }
   const stageAll = ctx.args.some((a) => STAGE_ALL.test(a));
   const { jobs, precise } = plan(ctx);
-  const states = await repoStates(jobs.map(([repo]) => repo));
+  const states = await repoStates(jobs.map(([repo]) => repo), { untracked: false });
   const targets = states
     .map((s, i) => ({ ...s, args: jobs[i]![1] }))
     .filter(({ state }) => precise || state.staged > 0 || (stageAll && state.unstaged > 0));
@@ -140,28 +124,8 @@ const commit: Handler = async (ctx) => {
   return code;
 };
 
-/**
- * The `git push` a repo needs, or undefined when there is nothing to push: repos with an upstream push when
- * ahead; new branches push with `-u origin HEAD` when they have commits.
- */
-async function pushArgs(repo: Repo, args: string[], state: RepoState): Promise<string[] | undefined> {
-  if (state.upstream) return state.ahead > 0 ? ["push", ...args] : undefined;
-  if (!state.branch || !(await countCommits(repo, "HEAD", "--not", "--remotes"))) return undefined;
-  const explicit = args.some((a) => !a.startsWith("-"));
-  return ["push", ...(explicit ? args : ["-u", ...args, "origin", "HEAD"])];
-}
-
-/** Plans pushes for many repos at once; `known` saves re-reading states the caller already has. */
-export async function pushJobs(repos: Repo[], args: string[] = [], globals: string[] = [], known = new Map<Repo, RepoState>()): Promise<Job[]> {
-  const planned = await mapRepos(repos, async (repo) => {
-    const push = await pushArgs(repo, args, known.get(repo) ?? (await repoState(repo)));
-    return push && ([repo, [...globals, ...push]] as Job);
-  });
-  return planned.filter((job) => !!job);
-}
-
 const push: Handler = async (ctx) => {
-  const jobs = await pushJobs(ctx.ws.scoped, ctx.args, ctx.globals);
+  const jobs = await pushJobs(await repoStates(ctx.ws.scoped, { untracked: false }), ctx.args, ctx.globals);
   if (!jobs.length) {
     print(pc.dim("✓ Nothing to push."));
     return 0;

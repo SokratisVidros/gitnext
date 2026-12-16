@@ -6,12 +6,7 @@ import { describe, expect, it } from "vitest";
 import { installRuntime, launch, proxyScript, resolveRealBinary, runtimePath, shell } from "../src/setup/install.js";
 import { findOnPath } from "../src/core/exec.js";
 import { writeText } from "../src/core/files.js";
-import { makeWorkspace, tempDir, write } from "./helpers.js";
-
-/** A stand-in JS bundle that reports how the proxy invoked it. */
-function fakeRuntime(): string {
-  return write(tempDir(), "gitnext.mjs", "console.log(JSON.stringify({ argv: process.argv.slice(2), root: process.env.GITNEXT_ROOT }));\n");
-}
+import { fakeRuntime, makeWorkspace, tempDir, write } from "./helpers.js";
 
 /** A stand-in compiled binary that reports how the proxy invoked it. */
 function fakeBinary(): string {

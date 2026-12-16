@@ -5,9 +5,10 @@ import { missingBase, resolveBase } from "../core/base.js";
 import { git } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import type { Item, Report } from "../core/output.js";
+import { worktrees } from "../core/repo-state.js";
 import { table } from "../core/table.js";
-import { pc, print, progress } from "../core/term.js";
-import { requireWorkspace, type Repo } from "../core/workspace.js";
+import { firstLine, lines, pc, print, progress } from "../core/term.js";
+import { requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
 
 export interface PruneBranch extends Item {
   /** `name` is the branch, `path` its repository. */
@@ -29,14 +30,8 @@ interface Options {
   fetch?: boolean;
 }
 
-const lines = (text: string) => text.split("\n").filter(Boolean);
-
 /** Branches checked out in the main checkout or any live linked worktree. */
-async function checkedOut(repo: Repo): Promise<Set<string>> {
-  const { stdout } = await git(repo.absPath, ["worktree", "list", "--porcelain"]);
-  const live = stdout.split("\n\n").filter((block) => !/^prunable/m.test(block));
-  return new Set(live.map((block) => /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]).filter((b): b is string => !!b));
-}
+const checkedOut = async (repo: Repo) => new Set((await worktrees(repo)).filter((w) => !w.prunable).map((w) => w.branch));
 
 async function goneBranches(repo: Repo): Promise<string[]> {
   const { stdout } = await git(repo.absPath, ["for-each-ref", "--format=%(refname:short)%00%(upstream:track)", "refs/heads"]);
@@ -52,7 +47,7 @@ async function pruneRepo(repo: Repo, { yes, gone, fetch }: Options): Promise<Rep
   if (fetch) {
     progress(`fetch --prune ${repo.relPath}`);
     const fetched = await git(repo.absPath, ["fetch", "--prune", "--quiet"]);
-    if (fetched.exitCode) return { branches: [], skipped: `fetch failed: ${lines(fetched.output)[0] ?? ""}` };
+    if (fetched.exitCode) return { branches: [], skipped: `fetch failed: ${firstLine(fetched.output)}` };
   }
   const base = await resolveBase(repo);
   if (!base) return { branches: [], skipped: missingBase(repo) };
@@ -70,7 +65,7 @@ async function pruneRepo(repo: Repo, { yes, gone, fetch }: Options): Promise<Rep
   for (const [branch, reason] of candidates) {
     // Merged was verified against the base ref above; `-d` would check HEAD or the upstream instead.
     const result = yes ? await git(repo.absPath, ["branch", "-D", branch]) : undefined;
-    const error = result?.exitCode ? lines(result.output)[0] ?? "failed" : null;
+    const error = result?.exitCode ? firstLine(result.output) || "failed" : null;
     branches.push({ name: branch, path: repo.absPath, repo: repo.relPath, reason, deleted: !!result && !error, error });
   }
   return { branches };
@@ -84,8 +79,8 @@ function pruneText({ applied, branches, skipped }: PruneData): void {
   if (!applied) print(pc.dim("\nPreview only. Run `gitnext prune --yes` to delete these branches."));
 }
 
-export async function pruneCommand(options: Options): Promise<Report<PruneData>> {
-  const repos = requireWorkspace().scoped;
+export async function pruneCommand(options: Options, ws: Workspace = requireWorkspace()): Promise<Report<PruneData>> {
+  const repos = ws.scoped;
   const results = await mapRepos(repos, (repo) => pruneRepo(repo, options));
   const data: PruneData = {
     applied: !!options.yes,

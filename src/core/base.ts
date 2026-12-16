@@ -1,6 +1,6 @@
 // A repo's base branch: where new work starts and what `gitnext update` and `prune` compare against.
 import { git } from "./exec.js";
-import { progress } from "./term.js";
+import { firstLine, lines, progress } from "./term.js";
 import type { Repo } from "./workspace.js";
 
 export interface Base {
@@ -12,7 +12,7 @@ export interface Base {
 /** base_branch from .gitnext.yaml, else origin's default branch, else main or master. One git call. */
 export async function resolveBase(repo: Repo): Promise<Base | undefined> {
   const { stdout } = await git(repo.absPath, ["for-each-ref", "--format=%(refname) %(symref)", "refs/heads", "refs/remotes/origin"]);
-  const refs = new Map(stdout.split("\n").filter(Boolean).map((line) => line.split(" ") as [string, string]));
+  const refs = new Map(lines(stdout).map((line) => line.split(" ") as [string, string]));
   const originHead = refs.get("refs/remotes/origin/HEAD")?.replace("refs/remotes/origin/", "");
   const exists = (branch: string) => refs.has(`refs/remotes/origin/${branch}`) || refs.has(`refs/heads/${branch}`);
 
@@ -26,7 +26,7 @@ export async function fetchBase(repo: Repo, base: Base): Promise<string | undefi
   if (!base.ref.startsWith("origin/")) return undefined;
   progress(`fetch ${repo.relPath}: origin ${base.branch}`);
   const { exitCode, output } = await git(repo.absPath, ["fetch", "--quiet", "origin", base.branch]);
-  return exitCode ? `fetch failed: ${output.trim().split("\n")[0] ?? ""}` : undefined;
+  return exitCode ? `fetch failed: ${firstLine(output)}` : undefined;
 }
 
 export const missingBase = (repo: Repo) =>

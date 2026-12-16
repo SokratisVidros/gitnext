@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { execa } from "execa";
 import which from "which";
-import { realpath } from "./files.js";
+import { samePath } from "./files.js";
 import { fail } from "./term.js";
 
 export type Binary = "git" | "gh";
@@ -21,12 +21,12 @@ const childEnv = () => {
   return env;
 };
 
+export const isProxyDir = (dir: string) => samePath(dir, proxyDir());
+export const pathDirs = () => (process.env.PATH ?? "").split(path.delimiter).filter(Boolean);
+
 /** First `name` on PATH that is not a gitnext proxy. */
 export function findOnPath(name: Binary): string | undefined {
-  const proxies = realpath(proxyDir());
-  const dirs = (process.env.PATH ?? "")
-    .split(path.delimiter)
-    .filter((dir) => dir && realpath(dir) !== proxies);
+  const dirs = pathDirs().filter((dir) => !isProxyDir(dir));
   return which.sync(name, { path: dirs.join(path.delimiter), nothrow: true }) ?? undefined;
 }
 
@@ -39,7 +39,7 @@ function realBinary(name: Binary): string {
   return cached;
 }
 
-export interface RunResult {
+interface RunResult {
   exitCode: number;
   stdout: string;
   output: string;
@@ -57,17 +57,14 @@ const TERMINAL_ENV: Record<Binary, () => Record<string, string>> = {
   gh: () => ({ GH_FORCE_TTY: String(process.stdout.columns || 100), CLICOLOR_FORCE: "1" }),
 };
 
+/** Captured, never interactive, and with only the environment given. */
+const CAPTURED = { reject: false, all: true, stdin: "ignore", extendEnv: false } as const;
+const toResult = (r: { exitCode?: number; stdout: string; all: string }): RunResult => ({ exitCode: r.exitCode ?? 1, stdout: r.stdout, output: r.all });
+
 /** `display`: the output is shown to the user rather than parsed. */
 export async function run(bin: Binary, cwd: string, args: string[], { display = false } = {}): Promise<RunResult> {
-  const result = await execa(realBinary(bin), args, {
-    cwd,
-    reject: false,
-    all: true,
-    stdin: "ignore",
-    extendEnv: false,
-    env: { ...childEnv(), ...FAN_OUT_ENV[bin], ...(display && process.stdout.isTTY ? TERMINAL_ENV[bin]() : {}) },
-  });
-  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
+  const env = { ...childEnv(), ...FAN_OUT_ENV[bin], ...(display && process.stdout.isTTY ? TERMINAL_ENV[bin]() : {}) };
+  return toResult(await execa(realBinary(bin), args, { ...CAPTURED, cwd, env }));
 }
 
 export const git = (cwd: string, args: string[]) => run("git", cwd, args);
@@ -81,8 +78,7 @@ export async function gitOk(cwd: string, args: string[]): Promise<string> {
 
 /** Runs a user-configured shell command, such as a repo's `setup`. */
 export async function shell(cwd: string, command: string): Promise<RunResult> {
-  const result = await execa(command, { shell: true, cwd, reject: false, all: true, stdin: "ignore", env: childEnv(), extendEnv: false });
-  return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
+  return toResult(await execa(command, { ...CAPTURED, shell: true, cwd, env: childEnv() }));
 }
 
 /** Hands the terminal to the real binary unchanged and returns its exit code. */

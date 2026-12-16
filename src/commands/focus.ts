@@ -1,5 +1,5 @@
 import * as p from "@clack/prompts";
-import { inFocus, matchesPattern, readFocus, writeFocus } from "../core/focus.js";
+import { inFocus, readFocus, unmatchedPatterns, writeFocus } from "../core/focus.js";
 import { repoItem, type RepoItem, type Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { requireWorkspace } from "../core/workspace.js";
@@ -25,7 +25,7 @@ function focusText({ patterns, source, repos, unmatched, changed }: FocusData): 
 export async function focusCommand(targets: string[], options: { clear?: boolean; reset?: boolean }): Promise<Report<FocusData>> {
   const ws = requireWorkspace();
   const clear = !!(options.clear || options.reset);
-  const unmatched = clear ? [] : targets.filter((t) => !ws.repos.some((r) => matchesPattern(r, t)));
+  const unmatched = clear ? [] : unmatchedPatterns(ws.repos, targets);
   if (targets.length && unmatched.length === targets.length) {
     fail(`No repository matches ${targets.join(", ")}.`, "Run `gitnext tree` to list repositories.");
   }

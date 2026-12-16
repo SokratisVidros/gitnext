@@ -1,7 +1,7 @@
 // Workspace model: locate the root, discover nested repos, apply focus scope, order by dependencies.
 import fs from "node:fs";
 import path from "node:path";
-import { DEFAULT_CONFIG, MARKER, readConfig } from "./config.js";
+import { DEFAULT_CONFIG, MARKER, readConfig, type Config } from "./config.js";
 import { isWithin, readText, realpath } from "./files.js";
 import { inFocus, readFocus, type Focus } from "./focus.js";
 import { fail } from "./term.js";
@@ -26,6 +26,7 @@ export interface Workspace {
   focus: Focus;
   /** Repos in focus and under the current directory: what fan-out commands act on. */
   scoped: Repo[];
+  config: Config;
 }
 
 /** Nearest directory at or above `cwd` for which `match` returns a result. */
@@ -39,7 +40,7 @@ function walkUp<T>(cwd: string, match: (dir: string) => T | undefined): T | unde
 
 const has = (dir: string, name: string) => fs.existsSync(path.join(dir, name));
 
-export type Location = { kind: "repo" | "workspace"; root: string } | { kind: "none" };
+type Location = { kind: "repo" | "workspace"; root: string } | { kind: "none" };
 
 /** Whichever comes first walking up, a `.git` or a `.gitnext.yaml`, decides the mode. */
 export const locate = (cwd: string): Location =>
@@ -120,7 +121,7 @@ export function loadWorkspace(root: string, cwd = root): Workspace {
   const focus = readFocus(root);
   const scopeDir = repos.some((r) => isWithin(r.absPath, cwd)) ? root : cwd;
   const scoped = inFocus(repos, focus.patterns).filter((r) => isWithin(scopeDir, r.absPath));
-  return { root, repos, focus, scoped };
+  return { root, repos, focus, scoped, config };
 }
 
 /** Nearest `.gitnext.yaml` at or above `cwd`, including from inside a repo. */
@@ -133,7 +134,7 @@ export function requireWorkspace(cwd = process.cwd()): Workspace {
   return loadWorkspace(root, cwd);
 }
 
-export type Ordering = { order: Repo[]; error?: undefined } | { order?: undefined; error: string };
+type Ordering = { order: Repo[]; error?: undefined } | { order?: undefined; error: string };
 
 /** Kahn's algorithm: upstream repos first, ties broken by relPath so output is deterministic. */
 export function topologicalOrder(repos: Repo[]): Ordering {

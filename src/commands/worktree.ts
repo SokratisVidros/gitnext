@@ -3,15 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import * as p from "@clack/prompts";
 import slugify from "@sindresorhus/slugify";
-import { MARKER } from "../core/config.js";
+import { configPath } from "../core/config.js";
 import { fetchBase, resolveBase } from "../core/base.js";
 import { git, gitOk, shell } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
-import { realpath } from "../core/files.js";
+import { samePath } from "../core/files.js";
 import type { Item, Report } from "../core/output.js";
-import { hasChanges, repoStates } from "../core/repo-state.js";
+import { hasChanges, repoStates, worktrees } from "../core/repo-state.js";
 import { table } from "../core/table.js";
-import { fail, pc, plural, print, progress, repoCount } from "../core/term.js";
+import { fail, pc, plural, print, progress, relPaths, repoCount } from "../core/term.js";
 import { discoverRepos, requireWorkspace, type Repo, type Workspace } from "../core/workspace.js";
 import { removeWorkspaceFiles, syncWorkspace } from "../setup/sync.js";
 
@@ -24,18 +24,29 @@ interface Created {
   newBranch: boolean;
   /** Start point of a new branch: --from, else the repo's base branch, else HEAD. */
   from: string | null;
+  /** The base could not be fetched, so the branch starts from the last fetched one. */
+  warning?: string;
 }
 
-async function addOne(repo: Repo, dir: string, branch: string, from?: string): Promise<Created> {
+/** A new branch starts from --from, else the repo's base branch (fetched first unless `fetch` is false), else HEAD. */
+async function startPoint(repo: Repo, { from, fetch }: AddOptions): Promise<{ start: string; warning?: string }> {
+  if (from) return { start: from };
+  const base = await resolveBase(repo);
+  if (!base) return { start: "HEAD" };
+  const error = fetch === false ? undefined : await fetchBase(repo, base);
+  return { start: base.ref, warning: error && `${repo.relPath}: ${error}; branching from the last fetched ${base.ref}` };
+}
+
+async function addOne(repo: Repo, dir: string, branch: string, options: AddOptions): Promise<Created> {
   const exists = (await git(repo.absPath, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])).exitCode === 0;
   if (exists) {
     await gitOk(repo.absPath, ["worktree", "add", dir, branch]);
     return { repo, dir, newBranch: false, from: null };
   }
-  const start = from ?? (await resolveBase(repo))?.ref ?? "HEAD";
+  const { start, warning } = await startPoint(repo, options);
   // --no-track: a new feature branch must not push to origin/main; `git push` sets its upstream later.
   await gitOk(repo.absPath, ["worktree", "add", "--no-track", "-b", branch, dir, start]);
-  return { repo, dir, newBranch: true, from: start };
+  return { repo, dir, newBranch: true, from: start, warning };
 }
 
 export interface SetupRun {
@@ -78,16 +89,6 @@ async function rollback(created: Created[], target: string, branch: string): Pro
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-/** Fetches each repo's base branch before new branches start from it. Failures only warn. */
-async function fetchBases(repos: Repo[]): Promise<string[]> {
-  const errors = await mapRepos(repos, async (repo) => {
-    const base = await resolveBase(repo);
-    const error = base && (await fetchBase(repo, base));
-    return error && `${repo.relPath}: ${error}; branching from the last fetched ${base.ref}`;
-  });
-  return errors.filter((e): e is string => !!e);
-}
-
 export interface WorktreeAddData {
   path: string;
   branch: string;
@@ -95,26 +96,39 @@ export interface WorktreeAddData {
   repos: (Item & { newBranch: boolean; from: string | null; setup: SetupRun | null })[];
 }
 
+interface AddOptions {
+  dir?: string;
+  from?: string;
+  setup?: boolean;
+  fetch?: boolean;
+}
+
 export async function worktreeAdd(
   branch: string,
-  options: { dir?: string; from?: string; setup?: boolean; fetch?: boolean },
+  options: AddOptions,
   ws: Workspace = requireWorkspace(),
 ): Promise<Report<WorktreeAddData>> {
   if (!ws.scoped.length) fail("No repositories in scope.");
   const target = path.resolve(options.dir ?? defaultWorktreeDir(ws.root, branch));
   if (fs.existsSync(target)) fail(`${target} already exists.`);
 
-  const warnings = options.from || options.fetch === false ? [] : await fetchBases(ws.scoped);
-  const created: Created[] = [];
-  try {
-    for (const repo of ws.scoped) created.push(await addOne(repo, path.join(target, repo.relPath), branch, options.from));
-  } catch (error) {
+  // Every repo is attempted; if any fails, the ones that succeeded are rolled back.
+  const outcomes = await mapRepos(ws.scoped, (repo) =>
+    addOne(repo, path.join(target, repo.relPath), branch, options).then(
+      (created) => ({ created }),
+      (error: unknown) => ({ error }),
+    ),
+  );
+  const created = outcomes.flatMap((o) => ("created" in o ? [o.created] : []));
+  const failure = outcomes.find((o) => "error" in o);
+  if (failure) {
     await rollback(created, target, branch);
-    throw error;
+    throw failure.error;
   }
+  const warnings = created.flatMap((c) => (c.warning ? [c.warning] : []));
 
-  const config = path.join(ws.root, MARKER);
-  if (fs.existsSync(config)) fs.copyFileSync(config, path.join(target, MARKER));
+  const config = configPath(ws.root);
+  if (fs.existsSync(config)) fs.copyFileSync(config, configPath(target));
   await syncWorkspace(target);
 
   const setups = options.setup === false ? new Map<Repo, SetupRun>() : await runSetup(created);
@@ -138,21 +152,6 @@ export async function worktreeAdd(
   };
 }
 
-interface Entry {
-  path: string;
-  branch?: string;
-}
-
-function parseWorktreeList(porcelain: string): Entry[] {
-  return porcelain
-    .split("\n\n")
-    .map((block) => ({
-      path: /^worktree (.+)$/m.exec(block)?.[1] ?? "",
-      branch: /^branch refs\/heads\/(.+)$/m.exec(block)?.[1],
-    }))
-    .filter((e) => e.path);
-}
-
 interface WorktreeGroup {
   branches: Set<string>;
   repos: number;
@@ -160,12 +159,12 @@ interface WorktreeGroup {
 
 /** Linked worktrees grouped by the workspace folder they live in: `<dir>/<relPath>` → `<dir>`. */
 export async function listWorkspaces(ws: Workspace): Promise<Map<string, WorktreeGroup>> {
-  const lists = await mapRepos(ws.repos, (r) => git(r.absPath, ["worktree", "list", "--porcelain"]));
+  const lists = await mapRepos(ws.repos, worktrees);
   const groups = new Map<string, WorktreeGroup>();
   ws.repos.forEach((repo, i) => {
-    for (const entry of parseWorktreeList(lists[i]!.stdout)) {
+    for (const entry of lists[i]!) {
       const suffix = `/${repo.relPath}`;
-      if (realpath(entry.path) === realpath(repo.absPath) || !entry.path.endsWith(suffix)) continue;
+      if (samePath(entry.path, repo.absPath) || !entry.path.endsWith(suffix)) continue;
       const dir = entry.path.slice(0, -suffix.length);
       const group: WorktreeGroup = groups.get(dir) ?? { branches: new Set(), repos: 0 };
       if (entry.branch) group.branches.add(entry.branch);
@@ -199,7 +198,7 @@ function resolveWorkspaceDir(ws: Workspace, target: string): string {
   const candidates = [path.resolve(target), defaultWorktreeDir(ws.root, target)];
   const dir = candidates.find((c) => fs.existsSync(c));
   if (!dir) fail(`No worktree workspace at ${candidates.join(" or ")}.`);
-  if (realpath(dir) === realpath(ws.root)) fail("Refusing to remove the current workspace.");
+  if (samePath(dir, ws.root)) fail("Refusing to remove the current workspace.");
   return dir;
 }
 
@@ -218,17 +217,15 @@ export async function worktreeRemove(
   const dir = resolveWorkspaceDir(ws, target);
   const repos = discoverRepos(dir);
   const notLinked = repos.filter((r) => !r.primary);
-  if (notLinked.length) fail(`Not linked worktrees, refusing to remove: ${notLinked.map((r) => r.relPath).join(", ")}`);
+  if (notLinked.length) fail(`Not linked worktrees, refusing to remove: ${relPaths(notLinked)}`);
 
   if (!options.force) {
     const states = await repoStates(repos);
     const dirty = states.filter(({ state }) => hasChanges(state)).map(({ repo }) => repo);
-    if (dirty.length) fail(`Uncommitted changes in: ${dirty.map((r) => r.relPath).join(", ")}`, "Commit or stash them, or pass --force.");
+    if (dirty.length) fail(`Uncommitted changes in: ${relPaths(dirty)}`, "Commit or stash them, or pass --force.");
   }
 
-  for (const repo of repos) {
-    await gitOk(repo.primary!, ["worktree", "remove", ...(options.force ? ["--force"] : []), repo.absPath]);
-  }
+  await mapRepos(repos, (repo) => gitOk(repo.primary!, ["worktree", "remove", ...(options.force ? ["--force"] : []), repo.absPath]));
   removeWorkspaceFiles(dir);
 
   const data = { path: dir, removed: repos.map((r) => r.relPath), kept: fs.existsSync(dir) };
