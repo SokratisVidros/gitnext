@@ -157,7 +157,7 @@ repos:
 
 | Command | |
 | --- | --- |
-| `gitnext init` | Install the proxy, discover repos, infer dependencies, write agent files |
+| `gitnext init` | Install the git and gh proxies, discover repos, infer dependencies, write agent files |
 | `gitnext sync` | Re-discover repos and regenerate everything |
 | `gitnext tree` (`status`) | Branch, last commit, ahead/behind and changes per repo |
 | `gitnext update` | Fetch and rebase each in-scope repo onto its base branch; skips dirty repos, aborts a conflicting rebase in that repo only. Already-pushed branches then need `git push --force-with-lease` |

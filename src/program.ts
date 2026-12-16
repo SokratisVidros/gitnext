@@ -2,7 +2,7 @@
 import { Command, CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
 import { focusCommand } from "./commands/focus.js";
-import { addCommand, initCommand } from "./commands/init.js";
+import { initCommand } from "./commands/init.js";
 import { pruneCommand } from "./commands/prune.js";
 import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
@@ -58,14 +58,7 @@ export function program(): Command {
     .exitOverride()
     .configureOutput({ outputError: (text, write) => (isMachineOutput() ? undefined : write(text)) });
 
-  reporting(
-    cli
-      .command("init")
-      .description("Install the git proxy and set up this folder as a workspace")
-      .option("--clone", "pick GitHub repos to clone (v0.2)"),
-    (options) => initCommand(options),
-  );
-  reporting(cli.command("add").description("Clone more repos into the workspace (v0.2)"), () => addCommand());
+  reporting(cli.command("init").description("Install the git and gh proxies and set up this folder as a workspace"), () => initCommand());
   reporting(cli.command("sync").description("Re-discover repositories and regenerate agent config files"), () => syncCommand());
   reporting(cli.command("tree").alias("status").description("Branch, commit, upstream and changes for every repository"), treeCommand);
   reporting(

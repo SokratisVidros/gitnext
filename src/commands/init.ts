@@ -5,16 +5,14 @@ import { fail, pc } from "../core/term.js";
 import { locate } from "../core/workspace.js";
 import { installRuntime, printInstallSummary, type InstallSummary } from "../setup/install.js";
 import { syncWorkspace } from "../setup/sync.js";
-import { syncCommand, syncData, syncText, type SyncData } from "./sync.js";
-
-const CLONE_NOTICE = "Clone with `gh repo clone owner/repo` from the workspace, which adds the repo automatically, or clone with git and run `gitnext sync`.";
+import { syncData, syncText, type SyncData } from "./sync.js";
 
 export interface InitData extends SyncData {
   /** restartShell: the current shell still resolves `git` to the real binary until it is restarted. */
   install: InstallSummary;
 }
 
-export async function initCommand(options: { clone?: boolean } = {}, cwd = process.cwd()): Promise<Report<InitData>> {
+export async function initCommand(cwd = process.cwd()): Promise<Report<InitData>> {
   const location = locate(cwd);
   if (location.kind === "repo") {
     fail(
@@ -23,7 +21,7 @@ export async function initCommand(options: { clone?: boolean } = {}, cwd = proce
     );
   }
   const { pathReady, newProxies, ...install } = installRuntime();
-  const sync = syncData(await syncWorkspace(cwd), options.clone ? [CLONE_NOTICE] : []);
+  const sync = syncData(await syncWorkspace(cwd));
   const data = { ...sync, install: { ...install, restartShell: !pathReady || newProxies } };
   return {
     data,
@@ -37,4 +35,3 @@ export async function initCommand(options: { clone?: boolean } = {}, cwd = proce
   };
 }
 
-export const addCommand = () => syncCommand([CLONE_NOTICE]);

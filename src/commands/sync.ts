@@ -10,22 +10,19 @@ export interface SyncData extends OrderData {
   focus: string[];
   /** Files gitnext rewrote. */
   changed: string[];
-  warnings: string[];
 }
 
-export const syncData = ({ ws, changed }: SyncResult, warnings: string[] = []): SyncData => ({
+export const syncData = ({ ws, changed }: SyncResult): SyncData => ({
   root: ws.root,
   repos: ws.repos.map(repoItem),
   ...orderData(ws.repos),
   focus: ws.focus.saved,
   changed,
-  warnings,
 });
 
-export function syncText({ root, repos, mergeOrder, cycle, focus, changed, warnings }: SyncData): void {
-  warnings.forEach((w) => p.log.warn(w));
+export function syncText({ root, repos, mergeOrder, cycle, focus, changed }: SyncData): void {
   if (!repos.length) {
-    p.log.warn(`No repositories found under ${root}. Clone some here, then run ${pc.cyan("gitnext sync")}.`);
+    p.log.warn(`No repositories found under ${root}. Clone some here with ${pc.cyan("gh repo clone owner/repo")}, or with git and then ${pc.cyan("gitnext sync")}.`);
   } else {
     const lines = repos.map((r) => `${r.name}${r.dependsOn.length ? pc.dim(` → ${r.dependsOn.join(", ")}`) : ""}`);
     p.note(lines.join("\n"), repoCount(repos.length));
@@ -36,8 +33,8 @@ export function syncText({ root, repos, mergeOrder, cycle, focus, changed, warni
   p.log.success(changed.length ? `Updated ${changed.join(", ")}` : "Harness files already up to date");
 }
 
-export async function syncCommand(warnings: string[] = []): Promise<Report<SyncData>> {
-  const data = syncData(await syncWorkspace(requireWorkspace().root), warnings);
+export async function syncCommand(): Promise<Report<SyncData>> {
+  const data = syncData(await syncWorkspace(requireWorkspace().root));
   return {
     data,
     items: data.repos,
