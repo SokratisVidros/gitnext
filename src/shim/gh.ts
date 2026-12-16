@@ -72,12 +72,24 @@ const hasFlag = (args: string[], ...flags: string[]) => args.some((a) => flags.i
 const everyRepo: GhHandler = async (ctx) =>
   report(await fanOut(ctx.ws.scoped.map((repo) => [repo, ["pr", ctx.sub, ...ctx.args], "gh"])));
 
+/** `gh pr checks` exit code while some checks are still running. */
+const CHECKS_PENDING = 8;
+
 /** `gh pr view` / `checks` / `diff` for each repository whose current branch has an open pull request. */
 const linkedOnly: GhHandler = async (ctx) => {
+  if (ctx.sub === "checks" && hasFlag(ctx.args, "--watch")) {
+    fail("`gh pr checks --watch` redraws the screen, so it can't be combined across repositories.", "Run it inside one repository, or rerun `gh pr checks` here.");
+  }
   const prs = await openPrs(ctx.ws.scoped);
   if (!prs.length) return noPrs();
   const runs = await fanOut(inMergeOrder(prs).map((pr) => [pr.repo, ["pr", ctx.sub, String(pr.number), ...ctx.args], "gh"]));
-  return report(runs, { quietLabel: "repo(s) without a pull request for this branch", quietCount: ctx.ws.scoped.length - prs.length });
+  const pending = ctx.sub === "checks" ? runs.filter((r) => r.exitCode === CHECKS_PENDING) : [];
+  const code = report(
+    runs.map((r) => (pending.includes(r) ? { ...r, exitCode: 0 } : r)),
+    { quietLabel: "repo(s) without a pull request for this branch", quietCount: ctx.ws.scoped.length - prs.length },
+  );
+  if (pending.length) print(pc.yellow(`… Checks still running in: ${pending.map((r) => r.repo.relPath).join(", ")}`));
+  return code || (pending.length ? CHECKS_PENDING : 0);
 };
 
 function noPrs(): number {
@@ -146,7 +158,9 @@ const create: GhHandler = async (ctx) => {
     print("No repository in scope has commits that are not on its base branch.");
     return 1;
   }
-  const states = await repoStates(targets.map((t) => t.repo));
+  const { order: ordered, error } = topologicalOrder(targets.map((t) => t.repo));
+  if (!ordered) fail(error);
+  const states = await repoStates(ordered);
   const blockers = commitBlockers(states, ctx.allowBranchMismatch);
   if (blockers.length) fail(`Refusing to open pull requests:\n${blockers.join("\n")}`);
 
@@ -154,8 +168,7 @@ const create: GhHandler = async (ctx) => {
   const pushes = await fanOut(await pushJobs(targets.map((t) => t.repo)), 4);
   if (failedRuns(pushes).length) return report(pushes);
 
-  const existing = new Set((await openPrs(targets.map((t) => t.repo))).map((pr) => pr.repo));
-  const ordered = topologicalOrder(targets.map((t) => t.repo)).order ?? targets.map((t) => t.repo);
+  const existing = new Set((await openPrs(ordered)).map((pr) => pr.repo));
   const runs: RepoRun[] = [];
   for (const repo of ordered.filter((r) => !existing.has(r))) {
     const { branch, base } = targets.find((t) => t.repo === repo)!;

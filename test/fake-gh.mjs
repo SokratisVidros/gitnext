@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for gh in tests. Pull requests live in one JSON file per repo under $FAKE_GH_DIR; every call is
 // appended to calls.jsonl. FAKE_GH_FAIL=<repo> makes create and merge fail there; FAKE_GH_MERGE_STATE sets
-// mergeStateStatus for new pull requests.
+// mergeStateStatus for new pull requests; FAKE_GH_PENDING=<repo> makes `pr checks` report pending (exit 8).
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -55,6 +55,7 @@ if (topic === "pr" && sub === "merge") {
   byNumber().state = "MERGED";
   done(`✓ Merged pull request acme/${repo}#${args[2]}`);
 }
+if (topic === "pr" && sub === "checks" && process.env.FAKE_GH_PENDING === repo) done("some checks are still pending", 8);
 if (topic === "pr") done(`${args.join(" ")} (${repo})`);
 if (topic === "repo" && sub === "clone") {
   execFileSync("git", ["init", "-q", args[3] ?? path.basename(args[2])]);

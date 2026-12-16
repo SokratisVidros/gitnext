@@ -14,6 +14,7 @@ beforeEach(() => {
   process.env.FAKE_GH_DIR = ghDir;
   delete process.env.FAKE_GH_FAIL;
   delete process.env.FAKE_GH_MERGE_STATE;
+  delete process.env.FAKE_GH_PENDING;
 });
 
 const gh = (cwd: string, ...args: string[]) => capture(() => runShim("gh", args, cwd));
@@ -75,6 +76,13 @@ describe("gh pr create across repos", () => {
     await expect(gh(root, "pr", "create", "--fill")).rejects.toThrow("different branches");
     expect(callsTo("create")).toEqual([]);
   });
+
+  it("stops on a dependency cycle before pushing anything", async () => {
+    const root = workspace();
+    write(root, ".gitnext.yaml", "repos:\n  apps/web:\n    depends_on: [libs/core]\n  libs/core:\n    depends_on: [apps/web]\n");
+    await expect(gh(root, "pr", "create", "--fill")).rejects.toThrow("Dependency cycle");
+    expect(gitIn(path.join(root, "libs/core"), "ls-remote", "--heads", "origin", "feat/x")).toBe("");
+  });
 });
 
 describe("gh pr merge across repos", () => {
@@ -118,6 +126,13 @@ describe("other gh commands at the root", () => {
 
     await gh(root, "pr", "status");
     expect(callsTo("status").map((c) => c.repo).sort()).toEqual(["core", "docs", "web"]);
+
+    process.env.FAKE_GH_PENDING = "web";
+    const pending = await gh(root, "pr", "checks");
+    expect(pending.result).toBe(8);
+    expect(pending.out).toContain("Checks still running in: apps/web");
+    expect(pending.out).not.toContain("Failed in");
+    await expect(gh(root, "pr", "checks", "--watch")).rejects.toThrow("--watch");
   });
 
   it("refuses bare PR numbers but passes URLs and -R straight through", async () => {

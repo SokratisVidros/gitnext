@@ -53,6 +53,7 @@ const FAN_OUT_ENV: Record<Binary, (display: boolean) => Record<string, string>> 
     GH_PROMPT_DISABLED: "1",
     GH_SPINNER_DISABLED: "1",
     GH_NO_UPDATE_NOTIFIER: "1",
+    GH_PAGER: "cat",
     ...(display && process.stdout.isTTY ? { GH_FORCE_TTY: String(process.stdout.columns || 100), CLICOLOR_FORCE: "1" } : {}),
   }),
 };

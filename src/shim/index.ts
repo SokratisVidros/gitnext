@@ -2,7 +2,6 @@
 import { passthrough, ROOT_ENV, type Binary } from "../core/exec.js";
 import { loadWorkspace, locate } from "../core/workspace.js";
 import { parseGitArgv, type GitArgv } from "./argv.js";
-import { runGh } from "./gh.js";
 import { buildContext, HANDLERS } from "./handlers.js";
 
 /** The proxy script already found the root; `gitnext git` finds it here. */
@@ -19,7 +18,10 @@ const targetsSingleRepo = (parsed: GitArgv) => parsed.targetsRepo || !!process.e
 export async function runShim(bin: Binary, argv: string[], cwd = process.cwd()): Promise<number> {
   if (bin === "gh") {
     const root = workspaceRoot(cwd);
-    return root ? runGh(argv, root, cwd) : passthrough("gh", argv, cwd);
+    if (!root) return passthrough("gh", argv, cwd);
+    // Loaded on demand so handled git calls never pay for the PR flow and workspace sync.
+    const { runGh } = await import("./gh.js");
+    return runGh(argv, root, cwd);
   }
   const parsed = parseGitArgv(argv);
   const handler = parsed.command ? HANDLERS[parsed.command] : undefined;
