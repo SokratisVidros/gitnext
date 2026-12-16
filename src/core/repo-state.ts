@@ -55,6 +55,11 @@ export async function repoState(repo: Repo): Promise<RepoState> {
   return { ...state, operation: marker && OPERATIONS[marker] };
 }
 
+/** `git rev-list --count <revs>`: how many commits the range holds. */
+export async function countCommits(repo: Repo, ...revs: string[]): Promise<number> {
+  return Number((await git(repo.absPath, ["rev-list", "--count", ...revs])).stdout.trim()) || 0;
+}
+
 export interface RepoWithState {
   repo: Repo;
   state: RepoState;

@@ -160,7 +160,10 @@ export function installRuntime({
   const launcher = path.join(proxyDir(), "gitnext");
   writeText(launcher, launcherScript(how), 0o755);
   const binaries = BINARIES.filter((name) => name === "git" || findOnPath(name));
-  for (const name of BINARIES.filter((b) => !binaries.includes(b))) removeProxy(path.join(proxyDir(), name));
+  for (const name of BINARIES.filter((b) => !binaries.includes(b))) {
+    const stale = path.join(proxyDir(), name);
+    if (isProxy(stale)) fs.rmSync(stale);
+  }
   const newProxies = binaries.some((name) => !fs.existsSync(path.join(proxyDir(), name)));
   const proxies = binaries.map((name) => {
     const file = path.join(proxyDir(), name);
@@ -178,15 +181,12 @@ export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }:
   if (restartShell) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
 }
 
-/** Deletes a file only if gitnext wrote it. */
-function removeProxy(file: string): boolean {
-  if (!readText(file)?.includes(PROXY_TAG)) return false;
-  fs.rmSync(file);
-  return true;
-}
+/** Only files gitnext wrote are ever deleted. */
+const isProxy = (file: string) => !!readText(file)?.includes(PROXY_TAG);
 
 export function uninstall(): Report<{ removed: string[]; untouched: string[] }> {
-  const removed = ["gitnext", ...BINARIES].map((name) => path.join(proxyDir(), name)).filter(removeProxy);
+  const removed = ["gitnext", ...BINARIES].map((name) => path.join(proxyDir(), name)).filter(isProxy);
+  removed.forEach((file) => fs.rmSync(file));
   fs.rmSync(gitnextHome(), { recursive: true, force: true });
   removed.push(gitnextHome());
 

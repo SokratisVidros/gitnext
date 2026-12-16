@@ -2,18 +2,15 @@
 // pointed at one repository (-R, a PR URL), passes through to the real gh with its default output.
 import { randomBytes } from "node:crypto";
 import { missingBase, resolveBase, type Base } from "../core/base.js";
-import { gh, git, passthrough } from "../core/exec.js";
+import { gh, passthrough } from "../core/exec.js";
 import { failedRuns, fanOut, mapRepos, report, runJob, type RepoRun } from "../core/fanout.js";
 import { upsertManagedBlock } from "../core/files.js";
-import { repoStates } from "../core/repo-state.js";
+import { countCommits, repoState, type RepoState } from "../core/repo-state.js";
 import { fail, pc, print, repoCount } from "../core/term.js";
 import { loadWorkspace, topologicalOrder, type Repo, type Workspace } from "../core/workspace.js";
 import { syncWorkspace } from "../setup/sync.js";
-import { takeFlag } from "./argv.js";
+import { hasFlag, takeFlag } from "./argv.js";
 import { commitBlockers, pushJobs } from "./handlers.js";
-
-/** First words of a gh command line that the proxy hands to gitnext at a workspace root. */
-export const GH_TOPICS = ["pr", "repo"];
 
 interface GhContext {
   ws: Workspace;
@@ -28,17 +25,14 @@ interface GhContext {
 type GhHandler = (ctx: GhContext) => Promise<number>;
 
 /** What gitnext reads from `gh pr view --json` (internally; users see gh's own output). */
-const PR_FIELDS = "number,url,state,title,body,headRefName,baseRefName,isDraft,mergeStateStatus";
+const PR_FIELDS = "number,url,state,body,isDraft,mergeStateStatus";
 
 interface Pr {
   repo: Repo;
   number: number;
   url: string;
   state: "OPEN" | "CLOSED" | "MERGED";
-  title: string;
   body: string;
-  headRefName: string;
-  baseRefName: string;
   isDraft: boolean;
   mergeStateStatus: string;
 }
@@ -55,16 +49,24 @@ async function openPrs(repos: Repo[]): Promise<Pr[]> {
   return prs.filter((pr): pr is Pr => pr?.state === "OPEN");
 }
 
+/** Repos on a branch other than their base branch: the only ones with a pull request to find. Local git only. */
+async function onFeatureBranch(repos: Repo[]): Promise<Repo[]> {
+  const found = await mapRepos(repos, async (repo) => {
+    const [state, base] = await Promise.all([repoState(repo), resolveBase(repo)]);
+    return state.branch && state.branch !== base?.branch ? repo : undefined;
+  });
+  return found.filter((repo): repo is Repo => !!repo);
+}
+
 /** `owner/repo#12`, from the PR URL. */
 const prName = (pr: Pr) => pr.url.replace(/^https?:\/\/[^/]+\//, "").replace("/pull/", "#");
 
-function inMergeOrder(prs: Pr[]): Pr[] {
-  const { order, error } = topologicalOrder(prs.map((pr) => pr.repo));
+/** Upstream first; fails on a dependency cycle. */
+function inMergeOrder<T extends { repo: Repo }>(items: T[]): T[] {
+  const { order, error } = topologicalOrder(items.map((item) => item.repo));
   if (!order) fail(error);
-  return order.map((repo) => prs.find((pr) => pr.repo === repo)!);
+  return order.map((repo) => items.find((item) => item.repo === repo)!);
 }
-
-const hasFlag = (args: string[], ...flags: string[]) => args.some((a) => flags.includes(a.split("=")[0]!));
 
 // ── Read-only fan-out ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -80,7 +82,7 @@ const linkedOnly: GhHandler = async (ctx) => {
   if (ctx.sub === "checks" && hasFlag(ctx.args, "--watch")) {
     fail("`gh pr checks --watch` redraws the screen, so it can't be combined across repositories.", "Run it inside one repository, or rerun `gh pr checks` here.");
   }
-  const prs = await openPrs(ctx.ws.scoped);
+  const prs = await openPrs(await onFeatureBranch(ctx.ws.scoped));
   if (!prs.length) return noPrs();
   const runs = await fanOut(inMergeOrder(prs).map((pr) => [pr.repo, ["pr", ctx.sub, String(pr.number), ...ctx.args], "gh"]));
   const pending = ctx.sub === "checks" ? runs.filter((r) => r.exitCode === CHECKS_PENDING) : [];
@@ -105,24 +107,20 @@ const CHANGE_ID = /Change-Id: (I[0-9a-f]{40})/;
 
 interface Target {
   repo: Repo;
-  branch?: string;
+  state: RepoState;
   base: Base;
 }
 
 /** Repos whose branch has commits that are not on its base branch. */
 async function changedRepos(repos: Repo[]): Promise<{ targets: Target[]; noBase: string[] }> {
-  const states = await repoStates(repos);
-  const found = await mapRepos(states, async ({ repo, state }) => {
-    const base = await resolveBase(repo);
-    if (!base) return { repo, noBase: missingBase(repo) };
-    if (state.branch === base.branch) return undefined;
-    const ahead = Number((await git(repo.absPath, ["rev-list", "--count", `${base.ref}..HEAD`])).stdout.trim()) || 0;
-    return ahead ? { repo, branch: state.branch, base } : undefined;
+  const targets: Target[] = [];
+  const noBase: string[] = [];
+  await mapRepos(repos, async (repo) => {
+    const [state, base] = await Promise.all([repoState(repo), resolveBase(repo)]);
+    if (!base) noBase.push(`${repo.relPath}: ${missingBase(repo)}`);
+    else if (state.branch !== base.branch && (await countCommits(repo, `${base.ref}..HEAD`))) targets.push({ repo, state, base });
   });
-  return {
-    targets: found.filter((t): t is Target => !!t && "base" in t),
-    noBase: found.flatMap((t) => (t && "noBase" in t ? [`${t.repo.relPath}: ${t.noBase}`] : [])),
-  };
+  return { targets, noBase: noBase.sort() };
 }
 
 function requireContent(args: string[]): void {
@@ -146,39 +144,36 @@ async function linkPrs(prs: Pr[]): Promise<{ changeId: string; failed: RepoRun[]
     const body = upsertManagedBlock(pr.body, linkBlock(prs, pr, changeId), LINK_BEGIN);
     return body === pr.body ? [] : [{ pr, body }];
   });
-  const runs = await mapRepos(edits, ({ pr, body }) => runJob([pr.repo, ["pr", "edit", String(pr.number), "--body", body], "gh"]));
+  const runs = await fanOut(edits.map(({ pr, body }) => [pr.repo, ["pr", "edit", String(pr.number), "--body", body], "gh"]));
   return { changeId, failed: failedRuns(runs) };
 }
 
 const create: GhHandler = async (ctx) => {
   requireContent(ctx.args);
-  const { targets, noBase } = await changedRepos(ctx.ws.scoped);
-  noBase.forEach((line) => print(pc.yellow(`! ${line}`)));
-  if (!targets.length) {
+  const changed = await changedRepos(ctx.ws.scoped);
+  changed.noBase.forEach((line) => print(pc.yellow(`! ${line}`)));
+  if (!changed.targets.length) {
     print("No repository in scope has commits that are not on its base branch.");
     return 1;
   }
-  const { order: ordered, error } = topologicalOrder(targets.map((t) => t.repo));
-  if (!ordered) fail(error);
-  const states = await repoStates(ordered);
-  const blockers = commitBlockers(states, ctx.allowBranchMismatch);
+  const targets = inMergeOrder(changed.targets);
+  const blockers = commitBlockers(targets, ctx.allowBranchMismatch);
   if (blockers.length) fail(`Refusing to open pull requests:\n${blockers.join("\n")}`);
 
   // gh does not push when it runs non-interactively, so every branch goes up first; nothing opens if a push fails.
-  const pushes = await fanOut(await pushJobs(targets.map((t) => t.repo)), 4);
+  const known = new Map(targets.map((t) => [t.repo, t.state]));
+  const pushes = await fanOut(await pushJobs(targets.map((t) => t.repo), [], [], known), 4);
   if (failedRuns(pushes).length) return report(pushes);
 
-  const existing = new Set((await openPrs(ordered)).map((pr) => pr.repo));
-  const runs: RepoRun[] = [];
-  for (const repo of ordered.filter((r) => !existing.has(r))) {
-    const { branch, base } = targets.find((t) => t.repo === repo)!;
-    const head = hasFlag(ctx.args, "-H", "--head") || !branch ? [] : ["--head", branch];
-    const into = hasFlag(ctx.args, "-B", "--base") ? [] : ["--base", base.branch];
-    runs.push(await runJob([repo, ["pr", "create", ...head, ...into, ...ctx.args], "gh"]));
-  }
-  const code = report(runs, { quietLabel: "repo(s) already had a pull request", quietCount: existing.size });
+  const existing = await openPrs(targets.map((t) => t.repo));
+  const toOpen = targets.filter((t) => !existing.some((pr) => pr.repo === t.repo));
+  const head = (t: Target) => (hasFlag(ctx.args, "-H", "--head") ? [] : ["--head", t.state.branch!]);
+  const into = (t: Target) => (hasFlag(ctx.args, "-B", "--base") ? [] : ["--base", t.base.branch]);
+  const runs = await fanOut(toOpen.map((t) => [t.repo, ["pr", "create", ...head(t), ...into(t), ...ctx.args], "gh"]), 1);
+  const code = report(runs, { quietLabel: "repo(s) already had a pull request", quietCount: existing.length });
 
-  const prs = inMergeOrder(await openPrs(ordered));
+  const created = await openPrs(runs.filter((r) => r.exitCode === 0).map((r) => r.repo));
+  const prs = inMergeOrder([...existing, ...created]);
   if (prs.length < 2) return code;
   const { changeId, failed } = await linkPrs(prs);
   print(`\nLinked pull requests (merge upstream first) · ${pc.dim(changeId)}`);
@@ -205,7 +200,7 @@ const merge: GhHandler = async (ctx) => {
   if (hasFlag(ctx.args, "--auto")) {
     fail("--auto lets each pull request merge as soon as its own checks pass, out of dependency order.", "Merge without --auto, or run it inside one repository.");
   }
-  const prs = await openPrs(ctx.ws.scoped);
+  const prs = await openPrs(await onFeatureBranch(ctx.ws.scoped));
   if (!prs.length) return noPrs();
   const ordered = inMergeOrder(prs);
 
@@ -255,9 +250,12 @@ const HANDLERS: Record<string, GhHandler> = {
   "repo clone": cloneIntoWorkspace,
 };
 
+/** First words of a gh command line that the proxy hands to gitnext at a workspace root. */
+export const GH_TOPICS = [...new Set(Object.keys(HANDLERS).map((key) => key.split(" ")[0]!))];
+
 /** Subcommands whose positional argument names one pull request. */
 const SELECTS_PR = new Set(["view", "checks", "diff", "merge"]);
-const VALUE_FLAGS = new Set(["--json", "-q", "--jq", "-t", "--template", "--interval", "--color", "-b", "--body", "-F", "--body-file", "--subject", "-A", "--author-email", "--match-head-commit"]);
+const VALUE_FLAGS = new Set(["--json", "-q", "--jq", "-t", "--template", "-i", "--interval", "--color", "-b", "--body", "-F", "--body-file", "--subject", "-A", "--author-email", "--match-head-commit"]);
 
 function positional(args: string[]): string | undefined {
   for (let i = 0; i < args.length; i++) {

@@ -29,6 +29,9 @@ export function parseGitArgv(argv: string[]): GitArgv {
   return { globals, command: argv[i], args: argv.slice(i + 1), targetsRepo };
 }
 
+/** Whether any of `flags` is present, alone or as `--flag=value`. */
+export const hasFlag = (args: string[], ...flags: string[]) => args.some((a) => flags.includes(a.split("=")[0]!));
+
 /** Removes gitnext-only flags so git never sees them. */
 export function takeFlag(args: string[], flag: string): boolean {
   const index = args.indexOf(flag);

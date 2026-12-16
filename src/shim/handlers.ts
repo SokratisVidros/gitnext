@@ -2,10 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { quote } from "shell-quote";
-import { git } from "../core/exec.js";
 import { FOCUS_ENV } from "../core/focus.js";
 import { exitCode, failedRuns, fanOut, mapRepos, report, runJob, type Job } from "../core/fanout.js";
-import { needsAttention, repoState, repoStates, type RepoWithState } from "../core/repo-state.js";
+import { countCommits, needsAttention, repoState, repoStates, type RepoState, type RepoWithState } from "../core/repo-state.js";
 import { fail, pc, print, repoCount } from "../core/term.js";
 import type { Repo, Workspace } from "../core/workspace.js";
 import { routePaths, takeFlag, type GitArgv } from "./argv.js";
@@ -77,13 +76,12 @@ const quiet =
         "Run it inside one repository, use --porcelain (each line gets the repo path), or `gitnext status -o json`.",
       );
     }
-    const color = process.stdout.isTTY && !machine;
     const checkFirst = skipClean && !precise && !machine;
 
     // Each repo checks its own state and, when it has something to show, runs right away.
     const results = await mapRepos(planned, async ([repo, args]) => {
       if (checkFirst && !needsAttention(await repoState(repo))) return undefined;
-      return runJob([repo, color ? ["-c", "color.ui=always", ...args] : args]);
+      return runJob([repo, args]);
     });
     const runs = results.filter((run) => !!run);
     if (!machine) return report(runs, { quietLabel: "clean repo(s) hidden", quietCount: planned.length - runs.length });
@@ -142,27 +140,21 @@ const commit: Handler = async (ctx) => {
   return code;
 };
 
-async function unpushedCommits(repo: Repo): Promise<number> {
-  const { stdout } = await git(repo.absPath, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
-  return Number(stdout.trim()) || 0;
-}
-
 /**
  * The `git push` a repo needs, or undefined when there is nothing to push: repos with an upstream push when
  * ahead; new branches push with `-u origin HEAD` when they have commits.
  */
-export async function pushArgs(repo: Repo, args: string[] = []): Promise<string[] | undefined> {
-  const state = await repoState(repo);
+async function pushArgs(repo: Repo, args: string[], state: RepoState): Promise<string[] | undefined> {
   if (state.upstream) return state.ahead > 0 ? ["push", ...args] : undefined;
-  if (!state.branch || !(await unpushedCommits(repo))) return undefined;
+  if (!state.branch || !(await countCommits(repo, "HEAD", "--not", "--remotes"))) return undefined;
   const explicit = args.some((a) => !a.startsWith("-"));
   return ["push", ...(explicit ? args : ["-u", ...args, "origin", "HEAD"])];
 }
 
-/** Plans pushes for many repos at once. */
-export async function pushJobs(repos: Repo[], args: string[] = [], globals: string[] = []): Promise<Job[]> {
+/** Plans pushes for many repos at once; `known` saves re-reading states the caller already has. */
+export async function pushJobs(repos: Repo[], args: string[] = [], globals: string[] = [], known = new Map<Repo, RepoState>()): Promise<Job[]> {
   const planned = await mapRepos(repos, async (repo) => {
-    const push = await pushArgs(repo, args);
+    const push = await pushArgs(repo, args, known.get(repo) ?? (await repoState(repo)));
     return push && ([repo, [...globals, ...push]] as Job);
   });
   return planned.filter((job) => !!job);

@@ -45,20 +45,19 @@ export interface RunResult {
   output: string;
 }
 
-/** Non-interactive env for fan-out: no editors, prompts or spinners that would hang or garble captured output. */
-const FAN_OUT_ENV: Record<Binary, (display: boolean) => Record<string, string>> = {
-  git: () => ({ GIT_MERGE_AUTOEDIT: "no", GIT_TERMINAL_PROMPT: "0" }),
-  // gh prints tab-separated tables when piped; output shown to a person on a terminal keeps gh's terminal layout.
-  gh: (display) => ({
-    GH_PROMPT_DISABLED: "1",
-    GH_SPINNER_DISABLED: "1",
-    GH_NO_UPDATE_NOTIFIER: "1",
-    GH_PAGER: "cat",
-    ...(display && process.stdout.isTTY ? { GH_FORCE_TTY: String(process.stdout.columns || 100), CLICOLOR_FORCE: "1" } : {}),
-  }),
+/** Non-interactive env for fan-out: no editors, prompts, pagers or spinners that would hang or garble captured output. */
+const FAN_OUT_ENV: Record<Binary, Record<string, string>> = {
+  git: { GIT_MERGE_AUTOEDIT: "no", GIT_TERMINAL_PROMPT: "0" },
+  gh: { GH_PROMPT_DISABLED: "1", GH_SPINNER_DISABLED: "1", GH_NO_UPDATE_NOTIFIER: "1", GH_PAGER: "cat" },
 };
 
-/** `display`: the output is shown to the user (gh keeps its terminal look) rather than parsed. */
+/** Captured output that a person reads on a terminal keeps the colors and layout each tool would use there. */
+const TERMINAL_ENV: Record<Binary, () => Record<string, string>> = {
+  git: () => ({ GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "color.ui", GIT_CONFIG_VALUE_0: "always" }),
+  gh: () => ({ GH_FORCE_TTY: String(process.stdout.columns || 100), CLICOLOR_FORCE: "1" }),
+};
+
+/** `display`: the output is shown to the user rather than parsed. */
 export async function run(bin: Binary, cwd: string, args: string[], { display = false } = {}): Promise<RunResult> {
   const result = await execa(realBinary(bin), args, {
     cwd,
@@ -66,7 +65,7 @@ export async function run(bin: Binary, cwd: string, args: string[], { display = 
     all: true,
     stdin: "ignore",
     extendEnv: false,
-    env: { ...childEnv(), ...FAN_OUT_ENV[bin](display) },
+    env: { ...childEnv(), ...FAN_OUT_ENV[bin], ...(display && process.stdout.isTTY ? TERMINAL_ENV[bin]() : {}) },
   });
   return { exitCode: result.exitCode ?? 1, stdout: result.stdout, output: result.all };
 }

@@ -29,6 +29,6 @@ export async function runShim(bin: Binary, argv: string[], cwd = process.cwd()):
   if (!handler || !root) return passthrough("git", argv, cwd);
 
   const ws = loadWorkspace(root, cwd);
-  if (!ws.scoped.length) return passthrough(bin, argv, cwd);
+  if (!ws.scoped.length) return passthrough("git", argv, cwd);
   return handler(buildContext(ws, cwd, { ...parsed, command: parsed.command! }));
 }

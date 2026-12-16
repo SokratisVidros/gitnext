@@ -4,7 +4,7 @@ import { fetchBase, missingBase, resolveBase } from "../core/base.js";
 import { git } from "../core/exec.js";
 import { mapRepos } from "../core/fanout.js";
 import type { Item, Report } from "../core/output.js";
-import { hasChanges, repoState } from "../core/repo-state.js";
+import { countCommits, hasChanges, repoState } from "../core/repo-state.js";
 import { table } from "../core/table.js";
 import { pc, print } from "../core/term.js";
 import { requireWorkspace, type Repo } from "../core/workspace.js";
@@ -45,7 +45,7 @@ async function updateOne(repo: Repo, fetch: boolean): Promise<RepoUpdate> {
   const fetchError = fetch ? await fetchBase(repo, base) : undefined;
   if (fetchError) return done("failed", { base: base.ref, reason: fetchError });
 
-  const commits = Number((await git(repo.absPath, ["rev-list", "--count", `HEAD..${base.ref}`])).stdout.trim()) || 0;
+  const commits = await countCommits(repo, `HEAD..${base.ref}`);
   if (!commits) return done("up-to-date", { base: base.ref });
 
   const rebase = await git(repo.absPath, ["rebase", base.ref]);
