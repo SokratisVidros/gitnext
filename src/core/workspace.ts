@@ -97,7 +97,7 @@ function dropDuplicateWorktrees(repos: Repo[]): Repo[] {
 }
 
 /** A `depends_on` reference is a relPath or a unique basename. */
-function resolveRef(repos: Repo[], ref: string): string | undefined {
+export function resolveRef(repos: Repo[], ref: string): string | undefined {
   if (repos.some((r) => r.relPath === ref)) return ref;
   const byName = repos.filter((r) => r.name === ref);
   return byName.length === 1 ? byName[0]!.relPath : undefined;
@@ -123,9 +123,12 @@ export function loadWorkspace(root: string, cwd = root): Workspace {
   return { root, repos, focus, scoped };
 }
 
+/** Nearest `.gitnext.yaml` at or above `cwd`, including from inside a repo. */
+export const findWorkspaceRoot = (cwd = process.cwd()) => walkUp(cwd, (dir) => (has(dir, MARKER) ? dir : undefined));
+
 /** gitnext's own commands work from anywhere in the workspace, including inside a repo. */
 export function requireWorkspace(cwd = process.cwd()): Workspace {
-  const root = walkUp(cwd, (dir) => (has(dir, MARKER) ? dir : undefined));
+  const root = findWorkspaceRoot(cwd);
   if (!root) fail("Not inside a gitnext workspace.", "Run `gitnext init` in the folder that contains your repositories.");
   return loadWorkspace(root, cwd);
 }

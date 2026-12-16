@@ -5,11 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as p from "@clack/prompts";
 import { execaSync } from "execa";
-import { quote } from "shell-quote";
+import { parse, quote } from "shell-quote";
 import which from "which";
 import { MARKER } from "../core/config.js";
 import { findOnPath, proxyDir, realBinaryEnv, ROOT_ENV, type Binary } from "../core/exec.js";
-import { readText, realpath, writeText } from "../core/files.js";
+import { readText, realpath, tilde, writeText } from "../core/files.js";
 import type { Report } from "../core/output.js";
 import { fail, pc } from "../core/term.js";
 import { GLOBALS_WITH_VALUE, TARGETING_GLOBALS } from "../shim/argv.js";
@@ -30,10 +30,10 @@ const PROXIED: Record<Binary, ProxySpec> = {
   git: { handled: Object.keys(HANDLERS), targeting: TARGETING_GLOBALS, withValue: GLOBALS_WITH_VALUE },
   gh: { handled: GH_TOPICS, targeting: new Set(), withValue: new Set() },
 };
-const BINARIES = Object.keys(PROXIED) as Binary[];
+export const BINARIES = Object.keys(PROXIED) as Binary[];
 
 const PROXY_TAG = "# gitnext proxy";
-const PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"';
+export const PATH_LINE = 'export PATH="$HOME/.local/bin:$PATH"';
 const PATH_TAG = "# Added by gitnext";
 const RC_FILES = [".zshrc", ".bashrc"];
 
@@ -41,8 +41,11 @@ const gitnextHome = () => path.join(os.homedir(), ".gitnext");
 /** True inside a `bun build --compile` binary, whose entry point lives in its embedded /$bunfs/ filesystem. */
 export const isCompiled = () => !!process.argv[1]?.startsWith("/$bunfs/");
 export const runtimePath = (compiled = isCompiled()) => path.join(gitnextHome(), "bin", compiled ? "gitnext" : "gitnext.mjs");
+export const launcherPath = () => path.join(proxyDir(), "gitnext");
+export const proxyPath = (name: Binary) => path.join(proxyDir(), name);
+/** git always; gh only when it is installed. */
+export const wantedBinaries = () => BINARIES.filter((name) => name === "git" || findOnPath(name));
 export const shell = () => (fs.existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh");
-const tilde = (p: string) => p.replace(os.homedir(), "~");
 
 /** On macOS /usr/bin/git is an xcrun stub that costs ~5ms per call; point at the real one. */
 export function resolveRealBinary(name: Binary): { real: string; fallback: string } {
@@ -120,6 +123,42 @@ function persist(source: string, target: string): void {
   fs.renameSync(temp, target);
 }
 
+/** What `gitnext init` writes to the proxy folder, by path: the launcher, then one proxy per binary. */
+function proxyFiles(how: Launch, binaries: Binary[], real = resolveRealBinary): Map<string, string> {
+  const proxies = binaries.map((name): [string, string] => {
+    const { real: binary, fallback } = real(name);
+    return [proxyPath(name), proxyScript(name, binary, fallback, how)];
+  });
+  return new Map([[launcherPath(), launcherScript(how)], ...proxies]);
+}
+
+/** The installed runtime under ~/.gitnext/bin, which may differ from the gitnext that is running. */
+export function installedRuntime(): { path: string; compiled: boolean } | undefined {
+  return [true, false].map((compiled) => ({ path: runtimePath(compiled), compiled })).find((r) => fs.existsSync(r.path));
+}
+
+/** A value an install script recorded, e.g. `REAL=` or `JS=`, unquoted. */
+export function recorded(script: string | undefined, assignment: RegExp): string | undefined {
+  const value = script && assignment.exec(script)?.[1];
+  const word = value ? parse(value)[0] : undefined;
+  return typeof word === "string" ? word : undefined;
+}
+export const RECORDED = { js: /^JS=(.+)$/m, real: /^REAL=(.+)$/m, fallback: /\|\| REAL=(.+)$/m };
+
+/**
+ * What this gitnext version would write, given the paths the current files recorded. A difference means the files
+ * were written by another version and `gitnext init` would change them.
+ */
+export function expectedProxyFiles(runtime: { path: string; compiled: boolean }): Map<string, string> {
+  const js = recorded(readText(launcherPath()), RECORDED.js) ?? process.execPath;
+  const real = (name: Binary) => {
+    const script = readText(proxyPath(name));
+    const binary = recorded(script, RECORDED.real);
+    return binary ? { real: binary, fallback: recorded(script, RECORDED.fallback) ?? binary } : resolveRealBinary(name);
+  };
+  return proxyFiles(launch(runtime.compiled, runtime.path, js), wantedBinaries(), real);
+}
+
 function ensurePathInRcFiles(): string[] {
   return RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => {
     const current = readText(file) ?? "";
@@ -129,12 +168,16 @@ function ensurePathInRcFiles(): string[] {
   });
 }
 
+/** What the shell runs for `name`: the first match on PATH, proxy or not. */
+export const firstOnPath = (name: string) => which.sync(name, { nothrow: true }) ?? undefined;
+export const isInProxyDir = (file: string | undefined) => !!file && realpath(path.dirname(file)) === realpath(proxyDir());
+
 /** True when the current shell already resolves each installed proxy's binary to the proxy. */
-const proxiesWinOnPath = (binaries: Binary[]) =>
-  binaries.every((name) => {
-    const first = which.sync(name, { nothrow: true });
-    return !!first && realpath(path.dirname(first)) === realpath(proxyDir());
-  });
+const proxiesWinOnPath = (binaries: Binary[]) => binaries.every((name) => isInProxyDir(firstOnPath(name)));
+export const proxyDirOnPath = () => (process.env.PATH ?? "").split(path.delimiter).some((dir) => dir && realpath(dir) === realpath(proxyDir()));
+
+/** Shell rc files that carry gitnext's PATH line. */
+export const rcFilesWithPath = () => RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => readText(file)?.includes(PATH_TAG));
 
 export interface InstallResult {
   runtime: string;
@@ -157,21 +200,14 @@ export function installRuntime({
   fs.rmSync(runtimePath(!compiled), { force: true });
   const how = launch(compiled);
 
-  const launcher = path.join(proxyDir(), "gitnext");
-  writeText(launcher, launcherScript(how), 0o755);
-  const binaries = BINARIES.filter((name) => name === "git" || findOnPath(name));
+  const binaries = wantedBinaries();
   for (const name of BINARIES.filter((b) => !binaries.includes(b))) {
-    const stale = path.join(proxyDir(), name);
-    if (isProxy(stale)) fs.rmSync(stale);
+    if (isProxy(proxyPath(name))) fs.rmSync(proxyPath(name));
   }
-  const newProxies = binaries.some((name) => !fs.existsSync(path.join(proxyDir(), name)));
-  const proxies = binaries.map((name) => {
-    const file = path.join(proxyDir(), name);
-    const { real, fallback } = resolveRealBinary(name);
-    writeText(file, proxyScript(name, real, fallback, how), 0o755);
-    return file;
-  });
-  return { runtime, proxies: [launcher, ...proxies], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(binaries), newProxies };
+  const newProxies = binaries.some((name) => !fs.existsSync(proxyPath(name)));
+  const files = proxyFiles(how, binaries);
+  for (const [file, content] of files) writeText(file, content, 0o755);
+  return { runtime, proxies: [...files.keys()], rcFiles: ensurePathInRcFiles(), pathReady: proxiesWinOnPath(binaries), newProxies };
 }
 
 export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }: InstallSummary): void {
@@ -182,15 +218,15 @@ export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }:
 }
 
 /** Only files gitnext wrote are ever deleted. */
-const isProxy = (file: string) => !!readText(file)?.includes(PROXY_TAG);
+export const isProxy = (file: string) => !!readText(file)?.includes(PROXY_TAG);
 
 export function uninstall(): Report<{ removed: string[]; untouched: string[] }> {
-  const removed = ["gitnext", ...BINARIES].map((name) => path.join(proxyDir(), name)).filter(isProxy);
+  const removed = [launcherPath(), ...BINARIES.map(proxyPath)].filter(isProxy);
   removed.forEach((file) => fs.rmSync(file));
   fs.rmSync(gitnextHome(), { recursive: true, force: true });
   removed.push(gitnextHome());
 
-  const untouched = RC_FILES.map((rc) => path.join(os.homedir(), rc)).filter((file) => readText(file)?.includes(PATH_TAG));
+  const untouched = rcFilesWithPath();
   return {
     data: { removed, untouched },
     items: removed.map((file) => ({ name: path.basename(file), path: file })),

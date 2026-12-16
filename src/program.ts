@@ -1,6 +1,7 @@
 // The commander CLI. Loaded lazily so the git proxy's hot path never pays for it.
 import { Command, CommanderError } from "commander";
 import pkg from "../package.json" with { type: "json" };
+import { doctorCommand } from "./commands/doctor.js";
 import { focusCommand } from "./commands/focus.js";
 import { initCommand } from "./commands/init.js";
 import { pruneCommand } from "./commands/prune.js";
@@ -106,6 +107,13 @@ export function program(): Command {
     (target, options) => worktreeRemove(target, options),
   );
 
+  reporting(
+    cli
+      .command("doctor")
+      .description("Check the install, PATH, gh and this workspace; exits 1 if anything is broken")
+      .option("--fix", "rerun init, sync and git worktree prune where they would fix a problem"),
+    (options) => doctorCommand(options),
+  );
   reporting(cli.command("verify").description("Preview of cross-repo E2E verification"), verifyCommand);
   cli.command("git [args...]").description("Run git across the workspace (what the git proxy calls)");
   cli.command("gh [args...]").description("Run gh across the workspace (what the gh proxy calls)");

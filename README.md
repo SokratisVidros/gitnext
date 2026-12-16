@@ -165,6 +165,7 @@ repos:
 | `gitnext focus <repo\|folder>...` / `--clear` | Limit fan-out and agent edits to part of the workspace |
 | `gitnext worktree add\|list\|remove` (`wt`) | Parallel copy of the in-scope repos on one branch |
 | `gitnext git <args>` / `gitnext gh <args>` | Workspace git or gh without relying on the PATH proxies |
+| `gitnext doctor [--fix]` | Check the install, PATH, gh login and the workspace (config, `depends_on`, focus, base branches, remotes, agent files, stale worktrees). Exits 1 if something is broken; `--fix` reruns `init`, `sync` or `git worktree prune` where that fixes it |
 | `gitnext verify` | Preview of cross-repo E2E verification (not implemented yet) |
 | `gitnext uninstall` | Remove the proxies and `~/.gitnext` |
 

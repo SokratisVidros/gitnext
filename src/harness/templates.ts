@@ -76,6 +76,7 @@ Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one o
 - \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
 - \`gitnext worktree add <branch>\`: a parallel copy of the in-scope repositories on one branch (\`list\`, \`remove\`).
 - \`gitnext sync\`: re-discover repositories and regenerate this file.
+- \`gitnext doctor -o json\`: if git or gh at the root act on one repository instead of all of them, or a gitnext command fails unexpectedly, this checks the install, PATH, gh login and workspace and gives a hint per problem. Report what it finds; run \`--fix\` only if the user asks.
 - \`gitnext verify\`: preview only; cross-repo E2E verification is not implemented yet.
 `;
 }

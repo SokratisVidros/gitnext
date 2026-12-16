@@ -32,7 +32,7 @@ const ConfigSchema = z.object({
 export type Config = z.infer<typeof ConfigSchema>;
 export const DEFAULT_CONFIG: Config = ConfigSchema.parse({});
 
-const configPath = (root: string) => path.join(root, MARKER);
+export const configPath = (root: string) => path.join(root, MARKER);
 
 function loadDocument(root: string): Document {
   const text = readText(configPath(root));
@@ -52,8 +52,8 @@ export function readConfig(root: string): Config {
   return parsed.data;
 }
 
-/** Records every discovered repo and its inferred edges, preserving user edits and comments. */
-export function writeInferred(root: string, inferred: Map<string, string[]>): boolean {
+/** The config with every discovered repo and its inferred edges recorded, preserving user edits and comments. */
+export function renderInferred(root: string, inferred: Map<string, string[]>): string {
   const doc = loadDocument(root);
   if (!isMap(doc.get("repos"))) doc.set("repos", doc.createNode({}));
 
@@ -64,5 +64,7 @@ export function writeInferred(root: string, inferred: Map<string, string[]>): bo
     if (edges.length) doc.setIn(["repos", relPath, "inferred"], doc.createNode(edges, { flow: true }));
     else doc.deleteIn(["repos", relPath, "inferred"]);
   }
-  return writeText(configPath(root), doc.toString());
+  return doc.toString();
 }
+
+export const writeInferred = (root: string, inferred: Map<string, string[]>) => writeText(configPath(root), renderInferred(root, inferred));

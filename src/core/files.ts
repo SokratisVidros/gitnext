@@ -1,5 +1,6 @@
 // Small filesystem helpers shared by config, harness, and installer writers.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export function readText(file: string): string | undefined {
@@ -38,6 +39,18 @@ export const isWithin = (parent: string, child: string) => {
   const rel = path.relative(parent, child);
   return !rel.startsWith("..") && !path.isAbsolute(rel);
 };
+
+export const tilde = (file: string) => file.replace(os.homedir(), "~");
+
+export function isExecutable(file: string | undefined): boolean {
+  if (!file) return false;
+  try {
+    fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export function realpath(p: string): string {
   try {
