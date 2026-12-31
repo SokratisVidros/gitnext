@@ -19,7 +19,7 @@ The binaries embed the Bun runtime, so they are 90–110 MB each and need neithe
 ## Before you finish a change
 
 1. Run `bun run typecheck` and `bun run test`.
-2. Add or update a test in `test/` for any behavior change.
+2. Add or update a test in `test/` for any behavior change. Test the command, not its helpers: extend a flow in `git`, `worktree`, `gh` or `commands`. Use `unit.test.ts` only for logic with too many edge cases to reach that way.
 3. Update the README when a command, flag or override changes.
 
 ## Rules for the code
@@ -30,7 +30,7 @@ The binaries embed the Bun runtime, so they are 90–110 MB each and need neithe
 - **Return a `Report` from gitnext commands.** `program.ts` renders it, so `-o` works everywhere. With `-o`, stdout carries only data and errors are JSON on stderr.
 - **Refuse before doing damage.** Commands that discard work or rewind history across repos need a path inside one repo or `--all-repos`. Run every check before changing the first repo.
 - **Keep user content.** Generated files are edited only inside their `gitnext:begin/end` block, and `.gitnext.yaml` writes preserve comments.
-- **Never touch the real HOME in tests.** `test/setup.ts` sets a temporary one; build fixture repos with `test/helpers.ts`. Tests use `test/fake-gh.mjs`, not GitHub.
+- **Never touch the real HOME in tests.** `test/setup.ts` sets a temporary one; build fixture repos with `test/helpers.ts`. `test/e2e.test.ts` builds the real bundle, so tests need Bun. Tests use `test/fake-gh.mjs`, not GitHub.
 
 ## Where to make a change
 

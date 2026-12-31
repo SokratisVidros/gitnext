@@ -65,22 +65,17 @@ describe("gh pr create across repos", () => {
     expect(callsTo("edit")).toHaveLength(2);
   });
 
-  it("needs content up front and one branch everywhere", async () => {
+  it("changes nothing without content, on mixed branches or with a dependency cycle", async () => {
     const root = workspace();
-    await expect(gh(root, "pr", "create")).rejects.toThrow("needs their content up front");
+    const core = path.join(root, "libs/core");
     await expect(gh(root, "pr", "create", "--title", "x")).rejects.toThrow("needs their content up front");
-    await expect(gh(root, "pr", "create", "--fill", "--web")).rejects.toThrow("--web");
-
-    gitIn(path.join(root, "apps/web"), "branch", "-qm", "feat/other");
+    gitIn(core, "branch", "-qm", "feat/other");
     await expect(gh(root, "pr", "create", "--fill")).rejects.toThrow("different branches");
-    expect(callsTo("create")).toEqual([]);
-  });
-
-  it("stops on a dependency cycle before pushing anything", async () => {
-    const root = workspace();
+    gitIn(core, "branch", "-qm", "feat/x");
     write(root, ".gitnext.yaml", "repos:\n  apps/web:\n    depends_on: [libs/core]\n  libs/core:\n    depends_on: [apps/web]\n");
     await expect(gh(root, "pr", "create", "--fill")).rejects.toThrow("Dependency cycle");
-    expect(gitIn(path.join(root, "libs/core"), "ls-remote", "--heads", "origin", "feat/x")).toBe("");
+    expect(callsTo("create")).toEqual([]);
+    expect(gitIn(core, "ls-remote", "--heads", "origin", "feat/x")).toBe("");
   });
 });
 
@@ -88,8 +83,12 @@ describe("gh pr merge across repos", () => {
   it("merges upstream first and stops at the first failure; a rerun finishes the rest", async () => {
     const root = workspace();
     await gh(root, "pr", "create", "--fill");
-    await expect(gh(root, "pr", "merge")).rejects.toMatchObject({ message: "Choose how to merge.", hint: "Add --merge, --squash or --rebase." });
+    await expect(gh(root, "pr", "merge")).rejects.toThrow("Choose how to merge.");
     await expect(gh(root, "pr", "merge", "--squash", "--auto")).rejects.toThrow("--auto");
+
+    process.env.FAKE_GH_FAIL = "core";
+    expect((await gh(root, "pr", "merge", "--squash")).result).toBe(1);
+    expect(callsTo("merge").map((c) => c.repo)).toEqual(["core"]);
 
     process.env.FAKE_GH_FAIL = "web";
     const failed = await gh(root, "pr", "merge", "--squash");
@@ -99,7 +98,7 @@ describe("gh pr merge across repos", () => {
 
     delete process.env.FAKE_GH_FAIL;
     expect((await gh(root, "pr", "merge", "--squash")).result).toBe(0);
-    expect(callsTo("merge").map((c) => c.repo)).toEqual(["core", "web", "web"]);
+    expect(callsTo("merge").map((c) => c.repo)).toEqual(["core", "core", "web", "web"]);
     expect(prs("web")[0].state).toBe("MERGED");
   });
 

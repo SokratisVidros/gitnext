@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import pkg from "../package.json" with { type: "json" };
 import { configPath } from "../src/core/config.js";
 import { writeText } from "../src/core/files.js";
+import { runShim } from "../src/shim/index.js";
 
 export const tempDir = () => fs.realpathSync(temporaryDirectory());
 
@@ -28,6 +29,13 @@ export function makeRepo(root: string, rel: string, files: Record<string, string
   gitIn(dir, "commit", "-qm", "init");
   return dir;
 }
+
+export const read = (root: string, rel: string) => fs.readFileSync(path.join(root, rel), "utf8");
+export const branchOf = (...dir: string[]) => gitIn(path.join(...dir), "branch", "--show-current");
+export const lastCommit = (...dir: string[]) => gitIn(path.join(...dir), "log", "-1", "--format=%s");
+
+/** `git <args>` as gitnext handles it, in-process. `gitIn` is the real git. */
+export const git = (cwd: string, ...args: string[]) => capture(() => runShim("git", args, cwd));
 
 /** A workspace root with the marker and one committed repo per relPath. */
 export function makeWorkspace(rels: string[], files: Record<string, Record<string, string>> = {}): string {

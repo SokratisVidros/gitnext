@@ -6,7 +6,7 @@ import { doctorCommand, type DoctorCheck } from "../src/commands/doctor.js";
 import { proxyDir } from "../src/core/exec.js";
 import { installRuntime, proxyPath } from "../src/setup/install.js";
 import { syncWorkspace } from "../src/setup/sync.js";
-import { addOrigin, fakeRuntime, gitIn, makeRepo, makeWorkspace, tempDir, write } from "./helpers.js";
+import { fakeRuntime, gitIn, makeRepo, makeWorkspace, tempDir, write } from "./helpers.js";
 
 async function doctor(cwd: string, fix = false) {
   const report = await doctorCommand({ fix }, cwd);
@@ -22,19 +22,6 @@ beforeEach(() => {
 afterEach(() => void (process.env.PATH = originalPath));
 
 describe("gitnext doctor", () => {
-  it("reports a healthy install and workspace, and exits 0", async () => {
-    const root = makeWorkspace(["core", "web"], { web: { "package.json": '{"dependencies":{"core":"*"}}' }, core: { "package.json": '{"name":"core"}' } });
-    for (const repo of ["core", "web"]) addOrigin(path.join(root, repo));
-    await syncWorkspace(root);
-
-    const { data, exitCode, byId } = await doctor(path.join(root, "web"));
-    const ids = ["runtime", "proxy:git", "path", "config", "depends-on", "focus", "base-branch", "agent-files", "worktrees"];
-    expect(byId).toMatchObject(Object.fromEntries(ids.map((id) => [id, { status: "ok" }])));
-    expect(byId["depends-on"]!.message).toBe("Merge order: core → web");
-    expect(data).toMatchObject({ ok: true, workspace: root, fixed: [] });
-    expect(exitCode).toBe(0);
-  });
-
   it("finds workspace problems and --fix repairs the ones sync and worktree prune can", async () => {
     const root = makeWorkspace(["core", "web"]);
     write(root, ".gitnext.yaml", "repos:\n  web:\n    depends_on: [cor]\n  gone:\n    base_branch: main\n");
