@@ -172,7 +172,7 @@ function baseCheck(probes: Probe[]): DoctorCheck {
   const missing = probes.filter((p) => !p.base);
   if (!missing.length) return workspace("base-branch", "ok", "Every repository has a base branch");
   const hint = missing.map((p) => `${p.repo.relPath}: ${missingBase(p.repo)}`).join("; ");
-  return workspace("base-branch", "warn", `No base branch for ${reposOf(missing)}; update, prune, worktree add and gh pr skip ${missing.length === 1 ? "it" : "them"}`, hint);
+  return workspace("base-branch", "warn", `No base branch for ${reposOf(missing)}; update, prune and gh pr skip ${missing.length === 1 ? "it" : "them"}`, hint);
 }
 
 function remoteCheck(probes: Probe[], ghInstalled: boolean): DoctorCheck {
@@ -195,7 +195,7 @@ async function agentFilesCheck(root: string): Promise<DoctorCheck> {
 function worktreeCheck(probes: Probe[]): DoctorCheck {
   const stale = probes.filter((p) => p.prunable);
   if (!stale.length) return workspace("worktrees", "ok", "No stale worktree records");
-  return workspace("worktrees", "warn", `Worktree records point at deleted folders in ${reposOf(stale)}`, "Run `git worktree prune` in each.", "worktrees");
+  return workspace("worktrees", "warn", `Worktree records point at deleted folders in ${reposOf(stale)}`, "Run `git worktree prune` at the workspace root.", "worktrees");
 }
 
 async function workspaceChecks(root: string | undefined, ghInstalled: boolean): Promise<DoctorCheck[]> {

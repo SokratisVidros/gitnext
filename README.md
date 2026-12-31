@@ -32,14 +32,14 @@ gh pr merge --squash            # merge upstream first, once every PR is ready
 ### Work on several features in parallel
 
 ```sh
-gitnext worktree add feat/payments   # a worktree of every in-scope repo, all on feat/payments
-cd ../acme--feat-payments            # same folder layout, so another agent can work here
+git worktree add -b feat/payments ../acme-payments   # a worktree of every in-scope repo, all on feat/payments
+cd ../acme-payments                                  # same folder layout, so another agent can work here
 ```
 
 ### See where everything stands
 
 ```sh
-gitnext status     # every repo: branch, last commit, ahead/behind, changes
+gitnext tree       # every repo: branch, last commit, ahead/behind, changes
 git status         # details, only for repos with changes or unpushed commits
 gh pr status       # your PRs in every repo
 gh pr checks       # CI for every PR of the current feature
@@ -53,14 +53,11 @@ Finds your repos (up to 5 levels deep), infers their dependencies from `package.
 ### 🔄 `gitnext sync`
 Finds repos and dependencies again, then regenerates the config and agent files. Run it after adding or removing a repo.
 
-### 🌳 `gitnext tree` (or `status`)
+### 🌳 `gitnext tree`
 Shows the branch, last commit, ahead/behind and changes of every repo.
 
 ### 🎯 `gitnext focus <repo|folder>...`
 Limits commands and agents to part of the workspace. `--clear` removes the limit.
-
-### 🌿 `gitnext worktree add|list|remove` (or `wt`)
-Manages parallel copies of the in-scope repos on one branch. New branches start from each repo's freshly fetched base branch, then its `setup` command runs. Skip those steps with `--no-fetch` and `--no-setup`.
 
 ### ⬆️ `gitnext update`
 Rebases each in-scope repo onto its base branch. Skips dirty repos and aborts conflicting rebases. Branches you already pushed then need `git push --force-with-lease`.
@@ -77,7 +74,7 @@ Previews cross-repo E2E verification. Not implemented yet.
 ### 🗑️ `gitnext uninstall`
 Removes the proxies and `~/.gitnext`.
 
-**For scripts and agents:** these commands accept `-o json|jsonl|name|path`, for example `gitnext status -o json`.
+**For scripts and agents:** these commands accept `-o json|jsonl|name|path`, for example `gitnext tree -o json`.
 
 ## git and gh overrides
 
@@ -92,6 +89,8 @@ These apply at the workspace root and in folders that group repos. "In scope" me
 | `git add` | A path goes to the repo that owns it; `-A` stages in every repo in scope |
 | `git commit -m` | Commits repos with staged changes. Refuses mismatched branches, a detached HEAD, or an unfinished merge or rebase |
 | `git push` | Pushes only repos with unpushed commits and sets the upstream on first push |
+| `git worktree add` | Creates a worktree of every repo in scope under one folder, with the same layout. New branches start from each repo's freshly fetched base branch instead of `HEAD`, then its `setup` command runs. Skip those steps with `--no-fetch` and `--no-setup` |
+| `git worktree list`, `remove`, `prune` | Act on those folders as a whole. `move`, `lock`, `unlock` and `repair` work only inside a repo |
 | `git log`, `branch`, `fetch`, `pull`, `switch`, `checkout` | Run in every repo in scope |
 | `git restore`, `reset --hard`, `reset <commit>`, `checkout -- .` | Need a path inside a repo, or `--all-repos` to run everywhere |
 

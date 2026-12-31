@@ -52,6 +52,7 @@ From the root or any group folder, \`git\` runs across every in-scope repository
 - \`git commit -m "..."\`: commits every repository with staged changes. Refuses when repositories are on different branches or mid-merge/rebase.
 - \`git push\`: pushes only repositories with unpushed commits.
 - \`git log | branch | fetch | pull | switch | checkout <branch>\`: run in every repository.
+- \`git worktree add -b <new-branch> <path>\`: a parallel copy of every in-scope repository in one folder outside this workspace, e.g. \`../<name>\`. New branches start from each repository's freshly fetched base branch, not HEAD, and each repository's \`setup\` command runs. \`git worktree list\` / \`remove <path>\` manage them.
 - \`reset --hard\`, \`restore\` and \`checkout -- <path>\` only run where a path points; across all repositories they need \`--all-repos\`.
 - If \`git\` on PATH is not the gitnext proxy, use \`gitnext git <args>\`.
 
@@ -70,11 +71,10 @@ From the root, \`gh\` works across repositories; inside one repository it is pla
 
 Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one object per line), \`-o name\` or \`-o path\` (one per line). Use \`-o json\` instead of parsing tables. With \`-o\`, errors are \`{"error":{"message","hint"}}\` on stderr and the exit code is non-zero.
 
-- \`gitnext status -o json\`: per repository its branch, head commit, upstream, ahead/behind, change counts, in-progress merge or rebase, focus and dependencies, plus the merge order. This is the structured view; \`git status\` is the human one.
+- \`gitnext tree -o json\`: per repository its branch, head commit, upstream, ahead/behind, change counts, in-progress merge or rebase, focus and dependencies, plus the merge order. This is the structured view; \`git status\` is the human one.
 - \`gitnext update\`: fetch and rebase each in-scope repository onto its base branch. Dirty repositories are skipped; a conflict is aborted in that repository and reported. Rebased branches that were already pushed need \`git push --force-with-lease\`.
 - \`gitnext prune\`: list local branches already merged into each base branch; \`--yes\` deletes them. Run it only if the user asks.
 - \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
-- \`gitnext worktree add <branch>\`: a parallel copy of the in-scope repositories on one branch (\`list\`, \`remove\`).
 - \`gitnext sync\`: re-discover repositories and regenerate this file.
 - \`gitnext doctor -o json\`: if git or gh at the root act on one repository instead of all of them, or a gitnext command fails unexpectedly, this checks the install, PATH, gh login and workspace and gives a hint per problem. Report what it finds; run \`--fix\` only if the user asks.
 - \`gitnext verify\`: preview only; cross-repo E2E verification is not implemented yet.
@@ -91,7 +91,7 @@ description: Use when inspecting, committing, branching or pushing changes that 
 
 This workspace holds ${ws.repos.length} repositories. Run git from the workspace root; gitnext fans each command out.
 
-1. \`gitnext status -o json\` to see every repository's branch, changes and dependencies.
+1. \`gitnext tree -o json\` to see every repository's branch, changes and dependencies.
 2. \`git switch -c <branch>\` to start the same branch everywhere in scope.
 3. Edit files, then \`git add <repo>/<path>\` (or \`git add -A\`).
 4. \`git commit -m "<message>"\` commits each repository with staged changes. If a hook fails, rerun the printed \`ACTIVE_REPOS=... git commit\` command.

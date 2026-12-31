@@ -9,7 +9,6 @@ import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
 import { updateCommand } from "./commands/update.js";
 import { verifyCommand } from "./commands/verify.js";
-import { worktreeAdd, worktreeList, worktreeRemove } from "./commands/worktree.js";
 import { emit, FORMATS, type Format, type Report } from "./core/output.js";
 import { fail, isMachineOutput, setMachineOutput } from "./core/term.js";
 import { uninstall } from "./setup/install.js";
@@ -66,7 +65,7 @@ export function program(): Command {
 
   reporting(cli.command("init").description("Install the git and gh proxies and set up this folder as a workspace"), () => initCommand());
   reporting(cli.command("sync").description("Re-discover repositories and regenerate agent config files"), () => syncCommand());
-  reporting(cli.command("tree").alias("status").description("Branch, commit, upstream and changes for every repository"), treeCommand);
+  reporting(cli.command("tree").description("Branch, commit, upstream and changes for every repository"), treeCommand);
   reporting(
     cli
       .command("update")
@@ -90,26 +89,6 @@ export function program(): Command {
       .option("--clear", "remove the focus")
       .option("--reset", "alias for --clear"),
     focusCommand,
-  );
-
-  const wt = cli.command("worktree").alias("wt").description("Parallel multi-repo workspaces on one branch");
-  reporting(
-    wt
-      .command("add <branch>")
-      .description("Create a linked worktree of every in-scope repository on <branch>")
-      .option("--dir <path>", "target folder (default: ../<workspace>--<branch>)")
-      .option("--from <ref>", "start point for a new branch (default: each repo's base branch)")
-      .option("--no-setup", "skip each repo's setup command")
-      .option("--no-fetch", "branch from the base as already fetched"),
-    (branch, options) => worktreeAdd(branch, options),
-  );
-  reporting(wt.command("list").description("Worktree workspaces created from this workspace"), worktreeList);
-  reporting(
-    wt
-      .command("remove <branch-or-path>")
-      .description("Remove a worktree workspace")
-      .option("--force", "remove even with uncommitted changes"),
-    (target, options) => worktreeRemove(target, options),
   );
 
   reporting(

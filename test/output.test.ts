@@ -32,7 +32,7 @@ describe("-o placement and usage errors", () => {
   it("accepts -o before the command name", async () => {
     const root = makeWorkspace(["api"]);
     process.chdir(root);
-    const { result, raw } = await capture(() => runProgram(["-o", "json", "status"]));
+    const { result, raw } = await capture(() => runProgram(["-o", "json", "tree"]));
     expect(result).toBe(0);
     expect(JSON.parse(raw).repos[0].name).toBe("api");
   });
@@ -40,11 +40,11 @@ describe("-o placement and usage errors", () => {
   it("turns commander's own errors into GitnextErrors when -o asks for machine output", async () => {
     const root = makeWorkspace(["api"]);
     process.chdir(root);
-    await expect(runProgram(["status", "-o", "yaml"])).rejects.toThrow("argument 'yaml' is invalid");
-    await expect(runProgram(["wt", "add", "--output=json"])).rejects.toThrow("missing required argument 'branch'");
+    await expect(runProgram(["tree", "-o", "yaml"])).rejects.toThrow("argument 'yaml' is invalid");
+    await expect(runProgram(["prune", "--nope", "--output=json"])).rejects.toThrow("unknown option '--nope'");
     const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
     try {
-      expect(await runProgram(["wt", "add"])).toBe(1);
+      expect(await runProgram(["prune", "--nope"])).toBe(1);
     } finally {
       stderr.mockRestore();
     }
@@ -52,7 +52,7 @@ describe("-o placement and usage errors", () => {
 });
 
 describe("-o json on every command", () => {
-  it("status reports raw per-repo state, focus and merge order", async () => {
+  it("tree reports raw per-repo state, focus and merge order", async () => {
     const root = makeWorkspace(["libs/core", "apps/web"], {
       "apps/web": { "package.json": JSON.stringify({ name: "web", dependencies: { core: "1" } }) },
       "libs/core": { "package.json": JSON.stringify({ name: "core" }) },
@@ -60,7 +60,7 @@ describe("-o json on every command", () => {
     await gitnext(root, "sync", "-o", "json");
     write(root, "apps/web/new.txt", "x");
 
-    const status = await json(root, "status");
+    const status = await json(root, "tree");
     expect(status.mergeOrder).toEqual(["libs/core", "apps/web"]);
     expect(status.cycle).toBeNull();
     const web = status.repos.find((r: { name: string }) => r.name === "apps/web");
@@ -90,16 +90,6 @@ describe("-o json on every command", () => {
     expect(init.repos.map((r: { name: string }) => r.name)).toEqual(["svc/api"]);
     expect(init.changed).toContain("AGENTS.md");
     expect((await json(root, "sync")).changed).toEqual([]);
-  });
-
-  it("worktree add prints just the new folder for -o path", async () => {
-    const root = makeWorkspace(["api", "web"]);
-    const [target] = await lines(root, "wt", "add", "feat/x", "-o", "path");
-    expect(fs.existsSync(path.join(target!, "api"))).toBe(true);
-
-    const list = await json(root, "wt", "list");
-    expect(list.workspaces).toEqual([{ name: "feat/x", path: target, branches: ["feat/x"], repos: 2 }]);
-    expect(await json(root, "wt", "remove", "feat/x")).toEqual({ path: target, removed: ["api", "web"], kept: false });
   });
 
   it("verify and uninstall have JSON too; list formats need a list", async () => {

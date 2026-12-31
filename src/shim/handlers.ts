@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { quote } from "shell-quote";
 import { FOCUS_ENV } from "../core/focus.js";
+import { passthrough } from "../core/exec.js";
 import { exitCode, failedRuns, fanOut, mapRepos, report, runJob, type Job } from "../core/fanout.js";
 import { commitBlockers, needsAttention, pushJobs, repoState, repoStates } from "../core/repo-state.js";
 import { fail, lines, pc, print, relPaths, repoCount } from "../core/term.js";
@@ -73,7 +74,7 @@ const quiet =
     if (planned.length > 1 && ctx.args.some((a) => NUL_SEPARATED.test(a))) {
       fail(
         `\`git ${ctx.command} -z\` output can't be combined across ${repoCount(planned.length)} without losing which repository each path is in.`,
-        "Run it inside one repository, use --porcelain (each line gets the repo path), or `gitnext status -o json`.",
+        `Run it inside one repository, or use --porcelain (each line gets the repo path)${ctx.command === "status" ? ", or `gitnext tree -o json`" : ""}.`,
       );
     }
     const checkFirst = skipClean && !precise && !machine;
@@ -133,6 +134,25 @@ const push: Handler = async (ctx) => {
   return report(await fanOut(jobs, 4), { quietLabel: "repo(s) pushed" });
 };
 
+const listRaw = quiet({ skipClean: false });
+
+/** Worktree subcommands that act on one existing worktree of one repo. */
+const SINGLE_WORKTREE = new Set(["move", "lock", "unlock", "repair"]);
+
+const worktree: Handler = async (ctx) => {
+  const [sub = "", ...args] = ctx.args;
+  const wantsHelp = args.some((a) => a === "-h" || a === "--help");
+  if (sub === "prune" && !wantsHelp) return broadcast(ctx);
+  // Options such as --porcelain ask for git's own listing, per repo.
+  if (sub === "list" && args.length && !wantsHelp) return listRaw(ctx);
+  if (SINGLE_WORKTREE.has(sub) && !wantsHelp) {
+    fail(`\`git worktree ${sub}\` isn't supported across repositories.`, "Run it inside one repository.");
+  }
+  if (wantsHelp || !["add", "list", "remove"].includes(sub)) return passthrough("git", gitArgs(ctx), ctx.cwd);
+  const commands = await import("./worktree.js");
+  return commands[sub as "add" | "list" | "remove"](ctx, args);
+};
+
 export const HANDLERS: Record<string, Handler> = {
   status: quiet({ skipClean: true }),
   diff: quiet({ skipClean: false }),
@@ -147,6 +167,7 @@ export const HANDLERS: Record<string, Handler> = {
   restore: broadcast,
   commit,
   push,
+  worktree,
 };
 
 export function buildContext(ws: Workspace, cwd: string, { globals, command, args: rawArgs }: GitArgv & { command: string }): ShimContext {
