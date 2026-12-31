@@ -1,4 +1,4 @@
-// A repo's base branch: where new work starts and what `gitnext update` and `prune` compare against.
+// A repo's base branch: where new work starts and what `git rebase origin/HEAD` and `gitnext prune` compare against.
 import { git } from "./exec.js";
 import { firstLine, lines, progress } from "./term.js";
 import type { Repo } from "./workspace.js";

@@ -10,7 +10,8 @@ import { writeText } from "../src/core/files.js";
 
 export const tempDir = () => fs.realpathSync(temporaryDirectory());
 
-export const gitIn = (cwd: string, ...args: string[]) => execaSync("git", args, { cwd }).stdout.trim();
+/** Real git, even when a test puts the proxies on PATH. */
+export const gitIn = (cwd: string, ...args: string[]) => execaSync("git", args, { cwd, env: { GITNEXT_BYPASS: "1" } }).stdout.trim();
 
 export function write(root: string, rel: string, content: string): string {
   const file = path.join(root, rel);

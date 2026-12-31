@@ -172,7 +172,7 @@ function baseCheck(probes: Probe[]): DoctorCheck {
   const missing = probes.filter((p) => !p.base);
   if (!missing.length) return workspace("base-branch", "ok", "Every repository has a base branch");
   const hint = missing.map((p) => `${p.repo.relPath}: ${missingBase(p.repo)}`).join("; ");
-  return workspace("base-branch", "warn", `No base branch for ${reposOf(missing)}; update, prune and gh pr skip ${missing.length === 1 ? "it" : "them"}`, hint);
+  return workspace("base-branch", "warn", `No base branch for ${reposOf(missing)}; git rebase origin/HEAD, prune and gh pr skip ${missing.length === 1 ? "it" : "them"}`, hint);
 }
 
 function remoteCheck(probes: Probe[], ghInstalled: boolean): DoctorCheck {

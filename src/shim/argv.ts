@@ -1,7 +1,9 @@
 // Parse a git command line and route path arguments to the repos that own them.
 import fs from "node:fs";
 import path from "node:path";
+import { parseArgs, type ParseArgsConfig } from "node:util";
 import { isWithin } from "../core/files.js";
+import { fail } from "../core/term.js";
 import type { Repo, Workspace } from "../core/workspace.js";
 
 export interface GitArgv {
@@ -39,17 +41,38 @@ export function takeFlag(args: string[], flag: string): boolean {
   return index !== -1;
 }
 
-/** Commands whose arguments may be paths. Others (switch, branch, log, fetch...) never route. */
-const PATH_COMMANDS = new Set(["add", "status", "diff", "restore", "reset", "checkout", "commit"]);
+/** Whether the command line asks for help rather than work. */
+export function wantsHelp(args: string[]): boolean {
+  const end = args.indexOf("--");
+  return (end === -1 ? args : args.slice(0, end)).some((a) => a === "-h" || a === "--help");
+}
+
+/** Parses the arguments of `git <command>`. An option that isn't supported across repos is refused, never ignored. */
+export function parseStrict<T extends NonNullable<ParseArgsConfig["options"]>>(command: string, args: string[], options: T) {
+  try {
+    return parseArgs({ args, options, allowPositionals: true, strict: true });
+  } catch (error) {
+    const reason = (error as Error).message.split(". ")[0];
+    return fail(`\`git ${command}\` across repositories: ${reason}`, "Run it inside one repository to use every git option.");
+  }
+}
+
+/** Commands whose arguments may be paths. Others (switch, branch, fetch...) never route. */
+const PATH_COMMANDS = new Set(["add", "status", "diff", "restore", "reset", "checkout", "commit", "log"]);
 /** `checkout docs` is far more likely a branch than a folder, so checkout routes only after `--`. */
 const PATHS_ONLY_AFTER_SEPARATOR = new Set(["checkout"]);
-const SHORT_VALUE_FLAGS: Record<string, string> = { commit: "mFCct", restore: "s" };
+/** Commits come first in `log feat/x`, so only what exists on disk is a path; as in git, a deleted file needs `--`. */
+const PATHS_MUST_EXIST = new Set(["log"]);
+const SHORT_VALUE_FLAGS: Record<string, string> = { commit: "mFCct", restore: "s", log: "nSGL" };
 const LONG_VALUE_FLAGS = new Set(["--message", "--file", "--author", "--date", "--reuse-message", "--reedit-message",
   "--fixup", "--squash", "--template", "--trailer", "--cleanup", "--source", "--pathspec-from-file"]);
+/** `log` shares names with those flags but not their meaning: its `--source` takes no value. */
+const LOG_VALUE_FLAGS = new Set(["--author", "--committer", "--grep", "--grep-reflog", "--since", "--after", "--until", "--before",
+  "--max-count", "--skip", "--date", "--glob", "--exclude", "--diff-filter"]);
 
 /** Whether `arg` consumes the next argument as its value (`-m msg`, `-am msg`, `--author x`). */
 function takesValue(command: string, arg: string): boolean {
-  if (arg.startsWith("--")) return LONG_VALUE_FLAGS.has(arg);
+  if (arg.startsWith("--")) return (command === "log" ? LOG_VALUE_FLAGS : LONG_VALUE_FLAGS).has(arg);
   const letters = arg.slice(1);
   const valueAt = [...letters].findIndex((c) => SHORT_VALUE_FLAGS[command]?.includes(c));
   return valueAt !== -1 && valueAt === letters.length - 1;
@@ -75,7 +98,7 @@ function pathTarget(abs: string, ws: Workspace): PathTarget | undefined {
 function positionalTarget(command: string, abs: string, ws: Workspace): PathTarget | undefined {
   if (PATHS_ONLY_AFTER_SEPARATOR.has(command)) return undefined;
   const target = pathTarget(abs, ws);
-  return fs.existsSync(abs) || target?.kind === "inside" ? target : undefined;
+  return fs.existsSync(abs) || (target?.kind === "inside" && !PATHS_MUST_EXIST.has(command)) ? target : undefined;
 }
 
 interface Routing {

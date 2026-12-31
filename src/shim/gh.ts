@@ -9,6 +9,7 @@ import { commitBlockers, countCommits, pushJobs, repoState, type RepoWithState }
 import { fail, pc, print, relPaths, repoCount } from "../core/term.js";
 import { loadWorkspace, topologicalOrder, type Repo, type Workspace } from "../core/workspace.js";
 import { hasFlag, takeFlag } from "./argv.js";
+import { runThenSync } from "./new-repo.js";
 
 interface GhContext {
   ws: Workspace;
@@ -223,15 +224,7 @@ const merge: GhHandler = async (ctx) => {
 
 // ── gh repo clone ───────────────────────────────────────────────────────────────────────────────────────────
 
-/** Clones with gh's own output, then folds the new repository into the workspace. */
-const cloneIntoWorkspace: GhHandler = async (ctx) => {
-  const code = passthrough("gh", ctx.argv, ctx.cwd);
-  if (code !== 0) return code;
-  const { syncWorkspace } = await import("../setup/sync.js");
-  const { changed } = await syncWorkspace(ctx.ws.root);
-  print(pc.dim(`gitnext: workspace synced${changed.length ? ` (updated ${changed.join(", ")})` : ""}`));
-  return 0;
-};
+const cloneIntoWorkspace: GhHandler = (ctx) => runThenSync("gh", ctx.argv, ctx.cwd, ctx.ws);
 
 // ── Dispatch ────────────────────────────────────────────────────────────────────────────────────────────────
 

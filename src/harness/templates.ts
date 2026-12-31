@@ -5,7 +5,7 @@ import { topologicalOrder, type Workspace } from "../core/workspace.js";
 const code = (s: string) => `\`${s}\``;
 
 function repoTable(ws: Workspace): string {
-  if (!ws.repos.length) return "_No repositories discovered yet. Clone repos into this folder and run `gitnext sync`._";
+  if (!ws.repos.length) return "_No repositories discovered yet. Clone repos into this folder with `git clone`._";
   const rows = ws.repos.map((r) => `| ${code(r.relPath)} | ${r.dependsOn.map(code).join(", ") || "—"} |`);
   return ["| Repository | Depends on |", "| --- | --- |", ...rows].join("\n");
 }
@@ -52,6 +52,9 @@ From the root or any group folder, \`git\` runs across every in-scope repository
 - \`git commit -m "..."\`: commits every repository with staged changes. Refuses when repositories are on different branches or mid-merge/rebase.
 - \`git push\`: pushes only repositories with unpushed commits.
 - \`git log | branch | fetch | pull | switch | checkout <branch>\`: run in every repository.
+- \`git fetch\`, then \`git rebase origin/HEAD\`: rebases every repository onto its own base branch, which is not \`main\` everywhere. Repositories with uncommitted changes are left alone; a conflict is aborted in that repository and reported, and the exit code is 1. Resolve it by running the rebase inside that repository. Rebased branches that were already pushed need \`git push --force-with-lease\`.
+- \`git log <repo>/<path>\`: history of that path in the repository that owns it.
+- \`git clone <url> [path]\` / \`git init <new-folder>\`: adds the repository to the workspace. Never run \`git init\` in the workspace root; it is refused.
 - \`git worktree add -b <new-branch> <path>\`: a parallel copy of every in-scope repository in one folder outside this workspace, e.g. \`../<name>\`. New branches start from each repository's freshly fetched base branch, not HEAD, and each repository's \`setup\` command runs. \`git worktree list\` / \`remove <path>\` manage them.
 - \`reset --hard\`, \`restore\` and \`checkout -- <path>\` only run where a path points; across all repositories they need \`--all-repos\`.
 - If \`git\` on PATH is not the gitnext proxy, use \`gitnext git <args>\`.
@@ -72,12 +75,10 @@ From the root, \`gh\` works across repositories; inside one repository it is pla
 Every gitnext command takes \`-o json\` (one JSON document), \`-o jsonl\` (one object per line), \`-o name\` or \`-o path\` (one per line). Use \`-o json\` instead of parsing tables. With \`-o\`, errors are \`{"error":{"message","hint"}}\` on stderr and the exit code is non-zero.
 
 - \`gitnext tree -o json\`: per repository its branch, head commit, upstream, ahead/behind, change counts, in-progress merge or rebase, focus and dependencies, plus the merge order. This is the structured view; \`git status\` is the human one.
-- \`gitnext update\`: fetch and rebase each in-scope repository onto its base branch. Dirty repositories are skipped; a conflict is aborted in that repository and reported. Rebased branches that were already pushed need \`git push --force-with-lease\`.
 - \`gitnext prune\`: list local branches already merged into each base branch; \`--yes\` deletes them. Run it only if the user asks.
 - \`gitnext focus <repo|folder>...\` / \`gitnext focus --clear\`: narrow or reset the scope.
 - \`gitnext sync\`: re-discover repositories and regenerate this file.
 - \`gitnext doctor -o json\`: if git or gh at the root act on one repository instead of all of them, or a gitnext command fails unexpectedly, this checks the install, PATH, gh login and workspace and gives a hint per problem. Report what it finds; run \`--fix\` only if the user asks.
-- \`gitnext verify\`: preview only; cross-repo E2E verification is not implemented yet.
 `;
 }
 

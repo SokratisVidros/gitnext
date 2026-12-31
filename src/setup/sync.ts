@@ -47,7 +47,7 @@ export const syncData = ({ ws, changed }: SyncResult): SyncData => ({
 
 export function syncText({ root, repos, mergeOrder, cycle, focus, changed }: SyncData): void {
   if (!repos.length) {
-    p.log.warn(`No repositories found under ${root}. Clone some here with ${pc.cyan("gh repo clone owner/repo")}, or with git and then ${pc.cyan("gitnext sync")}.`);
+    p.log.warn(`No repositories found under ${root}. Clone some here with ${pc.cyan("git clone")} or ${pc.cyan("gh repo clone")}.`);
   } else {
     const lines = repos.map((r) => `${r.name}${r.dependsOn.length ? pc.dim(` → ${r.dependsOn.join(", ")}`) : ""}`);
     p.note(lines.join("\n"), repoCount(repos.length));

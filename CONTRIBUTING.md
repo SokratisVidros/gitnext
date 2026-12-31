@@ -65,8 +65,10 @@ src/
 │   ├── index.ts           pass-through vs fan-out decision
 │   ├── gh.ts              gh pr create/merge/status/... across repos, gh repo clone into the workspace
 │   ├── argv.ts            parse git argv, route path arguments to owning repos
-│   ├── handlers.ts        subcommand → strategy table (quiet, broadcast, commit, push, worktree)
-│   └── worktree.ts        git worktree add/list/remove across repos (lazy-loaded)
+│   ├── handlers.ts        subcommand → strategy table (quiet, broadcast, commit, push, ...)
+│   ├── worktree.ts        git worktree add/list/remove across repos (lazy-loaded)
+│   ├── rebase.ts          git rebase across repos (lazy-loaded)
+│   └── new-repo.ts        git clone, git init, gh repo clone: create a repo, then sync
 ├── harness/               agent config files
 │   ├── templates.ts       what agents are told (pure functions of the workspace)
 │   └── index.ts           which files get it; managed blocks keep user content

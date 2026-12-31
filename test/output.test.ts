@@ -92,10 +92,9 @@ describe("-o json on every command", () => {
     expect((await json(root, "sync")).changed).toEqual([]);
   });
 
-  it("verify and uninstall have JSON too; list formats need a list", async () => {
+  it("doctor and uninstall have JSON too; list formats need a list", async () => {
     const root = makeWorkspace(["api"]);
-    expect(await json(root, "verify")).toMatchObject({ implemented: false });
-    await expect(gitnext(root, "verify", "-o", "name")).rejects.toThrow("no list to print as -o name");
+    await expect(gitnext(root, "doctor", "-o", "name")).rejects.toThrow("no list to print as -o name");
     expect((await json(root, "uninstall")).removed).toContain(path.join(os.homedir(), ".gitnext"));
   });
 });

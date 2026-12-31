@@ -1,8 +1,8 @@
 // Entry for the git proxy: decide pass-through vs workspace mode, then dispatch.
 import { passthrough, ROOT_ENV, type Binary } from "../core/exec.js";
 import { loadWorkspace, locate } from "../core/workspace.js";
-import { parseGitArgv, type GitArgv } from "./argv.js";
-import { buildContext, HANDLERS } from "./handlers.js";
+import { parseGitArgv, wantsHelp, type GitArgv } from "./argv.js";
+import { buildContext, CREATES_REPO, HANDLERS } from "./handlers.js";
 
 /** The proxy script already found the root; `gitnext git` finds it here. */
 function workspaceRoot(cwd: string): string | undefined {
@@ -29,6 +29,8 @@ export async function runShim(bin: Binary, argv: string[], cwd = process.cwd()):
   if (!handler || !root) return passthrough("git", argv, cwd);
 
   const ws = loadWorkspace(root, cwd);
-  if (!ws.scoped.length) return passthrough("git", argv, cwd);
+  // Most git commands print their help only inside a repository.
+  if (wantsHelp(parsed.args)) return passthrough("git", argv, ws.scoped[0]?.absPath ?? cwd);
+  if (!ws.scoped.length && !CREATES_REPO.has(parsed.command!)) return passthrough("git", argv, cwd);
   return handler(buildContext(ws, cwd, { ...parsed, command: parsed.command! }));
 }

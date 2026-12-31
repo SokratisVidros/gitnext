@@ -17,7 +17,7 @@ const RepoEntry = z.preprocess(
   z.object({
     depends_on: z.array(z.string()).default([]),
     inferred: z.array(z.string()).default([]),
-    /** Branch new work starts from and `gitnext update` rebases onto. Default: origin's default branch. */
+    /** Branch new work starts from and `git rebase origin/HEAD` rebases onto. Default: origin's default branch. */
     base_branch: z.string().min(1).optional(),
     /** Shell command run in each new worktree, e.g. `pnpm install`. */
     setup: z.string().min(1).optional(),

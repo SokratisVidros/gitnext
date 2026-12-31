@@ -55,6 +55,20 @@ describe("routePaths", () => {
     expect([...routing!.routes.keys()].map((r) => r.relPath)).toEqual(["services/billing/api", "services/billing/worker"]);
   });
 
+  it("routes log paths, but not revisions, option values or names that aren't on disk", () => {
+    const root = makeWorkspace(["feat", "web"]);
+    const ws = loadWorkspace(root);
+    const routed = (...args: string[]) => {
+      const routing = routePaths("log", args, root, ws);
+      return routing && Object.fromEntries([...routing.routes].map(([r, a]) => [r.relPath, a]));
+    };
+    expect(routed("-1", "--", "web/README.md")).toEqual({ web: ["-1", "--", "README.md"] });
+    expect(routed("--source", "web/README.md")).toEqual({ web: ["--source", "README.md"] });
+    expect(routed("--", "web/deleted.ts")).toEqual({ web: ["--", "deleted.ts"] });
+    expect(routed("feat/x")).toBeUndefined();
+    expect(routed("main..HEAD", "--author", "web", "-S", "web")).toBeUndefined();
+  });
+
   it("routes a deleted file inside a repo", () => {
     const root = makeWorkspace(["api"]);
     const ws = loadWorkspace(root);
@@ -178,6 +192,30 @@ describe("git shim", () => {
     expect(out).toContain("=== REPO: api ===");
     expect(out).not.toContain("=== REPO: web ===");
     expect(gitIn(path.join(root, "api"), "rev-parse", "--abbrev-ref", "@{u}")).toBe("origin/feature");
+  });
+});
+
+describe("git init and clone in a workspace", () => {
+  const config = (root: string) => fs.readFileSync(path.join(root, ".gitnext.yaml"), "utf8");
+
+  it("adds new repositories to the workspace, even the first one", async () => {
+    const root = makeWorkspace([]);
+    expect((await shim(root, "init", "-q", "-b", "main", "libs/core")).result).toBe(0);
+    expect(config(root)).toContain("libs/core");
+    expect((await shim(root, "clone", "-q", path.join(root, "libs/core"), "copy")).result).toBe(0);
+    expect(config(root)).toContain("copy");
+    expect(fs.readFileSync(path.join(root, "AGENTS.md"), "utf8")).toContain("copy");
+  });
+
+  it("refuses a repository that would hide the ones inside it", async () => {
+    const root = makeWorkspace(["services/api"]);
+    await expect(shim(root, "init")).rejects.toThrow("is a gitnext workspace");
+    await expect(shim(root, "init", "-b", "main", ".")).rejects.toThrow("is a gitnext workspace");
+    await expect(shim(path.join(root, "services"), "init")).rejects.toThrow("holds other repositories");
+    expect(fs.existsSync(path.join(root, ".git"))).toBe(false);
+    await expect(shim(makeWorkspace([]), "init")).rejects.toThrow("is a gitnext workspace");
+    // Running it again on an existing repo is harmless, as in git.
+    expect((await shim(root, "init", "-q", "services/api")).result).toBe(0);
   });
 });
 

@@ -7,8 +7,6 @@ import { initCommand } from "./commands/init.js";
 import { pruneCommand } from "./commands/prune.js";
 import { syncCommand } from "./commands/sync.js";
 import { treeCommand } from "./commands/tree.js";
-import { updateCommand } from "./commands/update.js";
-import { verifyCommand } from "./commands/verify.js";
 import { emit, FORMATS, type Format, type Report } from "./core/output.js";
 import { fail, isMachineOutput, setMachineOutput } from "./core/term.js";
 import { uninstall } from "./setup/install.js";
@@ -68,13 +66,6 @@ export function program(): Command {
   reporting(cli.command("tree").description("Branch, commit, upstream and changes for every repository"), treeCommand);
   reporting(
     cli
-      .command("update")
-      .description("Rebase each in-scope repository onto its base branch; skips dirty repos, aborts conflicts")
-      .option("--no-fetch", "use the base branch as already fetched"),
-    updateCommand,
-  );
-  reporting(
-    cli
       .command("prune")
       .description("Delete local branches merged into each repository's base branch (preview unless --yes)")
       .option("--yes", "delete them")
@@ -98,7 +89,6 @@ export function program(): Command {
       .option("--fix", "rerun init, sync and git worktree prune where they would fix a problem"),
     (options) => doctorCommand(options),
   );
-  reporting(cli.command("verify").description("Preview of cross-repo E2E verification"), verifyCommand);
   cli.command("git [args...]").description("Run git across the workspace (what the git proxy calls)");
   cli.command("gh [args...]").description("Run gh across the workspace (what the gh proxy calls)");
   reporting(cli.command("uninstall").description("Remove the proxies and ~/.gitnext"), uninstall);

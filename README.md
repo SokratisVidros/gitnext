@@ -51,7 +51,7 @@ gh pr checks       # CI for every PR of the current feature
 Finds your repos (up to 5 levels deep), infers their dependencies from `package.json`, `go.mod` and `Cargo.toml`, writes the config and agent files, and installs the `git` and `gh` proxies.
 
 ### 🔄 `gitnext sync`
-Finds repos and dependencies again, then regenerates the config and agent files. Run it after adding or removing a repo.
+Finds repos and dependencies again, then regenerates the config and agent files. Run it after removing or moving a repo; `git clone`, `git init` and `gh repo clone` do it for you.
 
 ### 🌳 `gitnext tree`
 Shows the branch, last commit, ahead/behind and changes of every repo.
@@ -59,17 +59,11 @@ Shows the branch, last commit, ahead/behind and changes of every repo.
 ### 🎯 `gitnext focus <repo|folder>...`
 Limits commands and agents to part of the workspace. `--clear` removes the limit.
 
-### ⬆️ `gitnext update`
-Rebases each in-scope repo onto its base branch. Skips dirty repos and aborts conflicting rebases. Branches you already pushed then need `git push --force-with-lease`.
-
 ### 🧹 `gitnext prune`
 Previews local branches already merged into the base branch; `--yes` deletes them. `--gone` adds branches whose upstream was deleted, even if unmerged. `--fetch` refreshes remotes first.
 
 ### 🩺 `gitnext doctor`
 Checks the install, PATH, `gh` login and workspace. `--fix` repairs what it can.
-
-### 🧪 `gitnext verify`
-Previews cross-repo E2E verification. Not implemented yet.
 
 ### 🗑️ `gitnext uninstall`
 Removes the proxies and `~/.gitnext`.
@@ -89,9 +83,13 @@ These apply at the workspace root and in folders that group repos. "In scope" me
 | `git add` | A path goes to the repo that owns it; `-A` stages in every repo in scope |
 | `git commit -m` | Commits repos with staged changes. Refuses mismatched branches, a detached HEAD, or an unfinished merge or rebase |
 | `git push` | Pushes only repos with unpushed commits and sets the upstream on first push |
+| `git rebase origin/HEAD` | Rebases each repo onto its base branch; run `git fetch` first. Leaves repos with uncommitted changes alone, aborts conflicting rebases, and exits 1 if either happened. Branches you already pushed then need `git push --force-with-lease` |
+| `git rebase [<ref>]` | The same onto the upstream, or onto `<ref>` in repos that have it. Options such as `-i` work only inside a repo |
+| `git clone`, `git init <folder>` | Creates the repo, then adds it to the workspace. `git init` is refused in the root and in folders that hold repos |
 | `git worktree add` | Creates a worktree of every repo in scope under one folder, with the same layout. New branches start from each repo's freshly fetched base branch instead of `HEAD`, then its `setup` command runs. Skip those steps with `--no-fetch` and `--no-setup` |
 | `git worktree list`, `remove`, `prune` | Act on those folders as a whole. `move`, `lock`, `unlock` and `repair` work only inside a repo |
-| `git log`, `branch`, `fetch`, `pull`, `switch`, `checkout` | Run in every repo in scope |
+| `git log` | Runs in every repo in scope; a path goes to the repo that owns it |
+| `git branch`, `fetch`, `pull`, `switch`, `checkout` | Run in every repo in scope |
 | `git restore`, `reset --hard`, `reset <commit>`, `checkout -- .` | Need a path inside a repo, or `--all-repos` to run everywhere |
 
 To skip the override, use `GITNEXT_BYPASS=1 git …`. If the proxies aren't first on PATH, use `gitnext git …` or `gitnext gh …`.

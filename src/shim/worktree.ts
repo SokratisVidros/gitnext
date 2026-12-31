@@ -2,7 +2,6 @@
 // Loaded on demand, so other git calls never pay for workspace sync.
 import fs from "node:fs";
 import path from "node:path";
-import { parseArgs, type ParseArgsConfig } from "node:util";
 import { fetchBase, resolveBase } from "../core/base.js";
 import { configPath } from "../core/config.js";
 import { git, gitOk, shell } from "../core/exec.js";
@@ -13,22 +12,13 @@ import { table } from "../core/table.js";
 import { fail, lines, pc, plural, print, progress, relPaths, repoCount } from "../core/term.js";
 import { discoverRepos, type Repo, type Workspace } from "../core/workspace.js";
 import { removeWorkspaceFiles, syncWorkspace } from "../setup/sync.js";
+import { parseStrict } from "./argv.js";
 
 export interface WorktreeContext {
   ws: Workspace;
   cwd: string;
   /** Options before the subcommand, e.g. `-c key=value`. */
   globals: string[];
-}
-
-/** Strict: an option that isn't supported across repos is refused, never ignored. */
-function parse<T extends NonNullable<ParseArgsConfig["options"]>>(command: string, args: string[], options: T) {
-  try {
-    return parseArgs({ args, options, allowPositionals: true, strict: true });
-  } catch (error) {
-    const reason = (error as Error).message.split(". ")[0];
-    return fail(`\`git worktree ${command}\` across repositories: ${reason}`, "Run it inside one repository to use every git option.");
-  }
 }
 
 // ── add ─────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -45,7 +35,7 @@ interface AddRequest {
 }
 
 function parseAdd(args: string[], cwd: string): AddRequest {
-  const { values, positionals } = parse("add", args, {
+  const { values, positionals } = parseStrict("worktree add", args, {
     b: { type: "string", short: "b" },
     "no-setup": { type: "boolean" },
     "no-fetch": { type: "boolean" },
@@ -228,7 +218,7 @@ async function findWorkspace(ws: Workspace, target: string): Promise<string> {
 }
 
 export async function remove({ ws, cwd, globals }: WorktreeContext, args: string[]): Promise<number> {
-  const { values, positionals } = parse("remove", args, { force: { type: "boolean", short: "f" } });
+  const { values, positionals } = parseStrict("worktree remove", args, { force: { type: "boolean", short: "f" } });
   const [target, ...extra] = positionals;
   if (!target || extra.length) fail("Usage: git worktree remove [--force] <path>");
 

@@ -141,17 +141,32 @@ const SINGLE_WORKTREE = new Set(["move", "lock", "unlock", "repair"]);
 
 const worktree: Handler = async (ctx) => {
   const [sub = "", ...args] = ctx.args;
-  const wantsHelp = args.some((a) => a === "-h" || a === "--help");
-  if (sub === "prune" && !wantsHelp) return broadcast(ctx);
+  if (sub === "prune") return broadcast(ctx);
   // Options such as --porcelain ask for git's own listing, per repo.
-  if (sub === "list" && args.length && !wantsHelp) return listRaw(ctx);
-  if (SINGLE_WORKTREE.has(sub) && !wantsHelp) {
+  if (sub === "list" && args.length) return listRaw(ctx);
+  if (SINGLE_WORKTREE.has(sub)) {
     fail(`\`git worktree ${sub}\` isn't supported across repositories.`, "Run it inside one repository.");
   }
-  if (wantsHelp || !["add", "list", "remove"].includes(sub)) return passthrough("git", gitArgs(ctx), ctx.cwd);
+  if (!["add", "list", "remove"].includes(sub)) {
+    // Not a subcommand gitnext knows: git explains, from inside a repo since it won't at the root.
+    return passthrough("git", gitArgs(ctx), ctx.ws.scoped[0]!.absPath);
+  }
   const commands = await import("./worktree.js");
   return commands[sub as "add" | "list" | "remove"](ctx, args);
 };
+
+const rebase: Handler = async (ctx) => (await import("./rebase.js")).rebase(ctx);
+
+const clone: Handler = async (ctx) => (await import("./new-repo.js")).runThenSync("git", gitArgs(ctx), ctx.cwd, ctx.ws);
+
+const init: Handler = async (ctx) => {
+  const { checkInit, runThenSync } = await import("./new-repo.js");
+  checkInit(ctx.args, ctx.cwd, ctx.ws);
+  return runThenSync("git", gitArgs(ctx), ctx.cwd, ctx.ws);
+};
+
+/** These create a repository, so they are handled even where there is none yet. */
+export const CREATES_REPO = new Set(["init", "clone"]);
 
 export const HANDLERS: Record<string, Handler> = {
   status: quiet({ skipClean: true }),
@@ -168,6 +183,9 @@ export const HANDLERS: Record<string, Handler> = {
   commit,
   push,
   worktree,
+  rebase,
+  clone,
+  init,
 };
 
 export function buildContext(ws: Workspace, cwd: string, { globals, command, args: rawArgs }: GitArgv & { command: string }): ShimContext {
