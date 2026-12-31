@@ -239,8 +239,11 @@ const HANDLERS: Record<string, GhHandler> = {
   "repo clone": cloneIntoWorkspace,
 };
 
+/** The gh commands that work across repositories, e.g. `pr create`. */
+export const GH_COMMANDS = Object.keys(HANDLERS);
+
 /** First words of a gh command line that the proxy hands to gitnext at a workspace root. */
-export const GH_TOPICS = [...new Set(Object.keys(HANDLERS).map((key) => key.split(" ")[0]!))];
+export const GH_TOPICS = [...new Set(GH_COMMANDS.map((key) => key.split(" ")[0]!))];
 
 /** Subcommands whose positional argument names one pull request. */
 const SELECTS_PR = new Set(["view", "checks", "diff", "merge"]);

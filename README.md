@@ -114,7 +114,6 @@ PR numbers differ per repo, so `gh pr view 12` is refused at the root. Use the P
 | --- | --- |
 | `AGENTS.md` | Codex, Cursor, Windsurf |
 | `CLAUDE.md`, `GEMINI.md` | Claude Code, Gemini CLI (both import `AGENTS.md`) |
-| `.claude/skills/cross-repo-git/SKILL.md` | Claude Code |
 | `workspace.code-workspace` | VS Code, Cursor |
 
 ## Configuration

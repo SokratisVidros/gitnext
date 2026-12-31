@@ -9,7 +9,7 @@ import { FOCUS_FILE } from "../core/focus.js";
 import { orderData, repoItem, type OrderData, type RepoItem } from "../core/output.js";
 import { pc, repoCount } from "../core/term.js";
 import { loadWorkspace, type Workspace } from "../core/workspace.js";
-import { HARNESS_TARGETS, syncHarnessFiles } from "../harness/index.js";
+import { removeHarnessFiles, syncHarnessFiles } from "../harness/index.js";
 
 export interface SyncResult {
   ws: Workspace;
@@ -26,7 +26,8 @@ export async function syncWorkspace(root: string, { write = true } = {}): Promis
 
 /** Deletes what syncWorkspace and `gitnext focus` create, then any folders left empty. */
 export function removeWorkspaceFiles(dir: string): void {
-  for (const file of [MARKER, FOCUS_FILE, ...HARNESS_TARGETS.map((t) => t.path)]) fs.rmSync(path.join(dir, file), { force: true });
+  for (const file of [MARKER, FOCUS_FILE]) fs.rmSync(path.join(dir, file), { force: true });
+  removeHarnessFiles(dir);
   pruneEmptyDirs(dir);
 }
 
