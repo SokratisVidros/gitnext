@@ -9,10 +9,11 @@ A feature often spans a web app, an API and an SDK, but your tools assume one re
 ## Quick start
 
 ```sh
-cd ~/code/acme        # the folder that contains your repos
-npx gitnext init      # or: bunx gitnext init
-exec $SHELL           # once, to put the git and gh proxies first on PATH
+cd ~/code/acme                      # the folder that contains your repos
+npx gitnext init && exec $SHELL     # or: bunx gitnext init && exec $SHELL
 ```
+
+`exec $SHELL` restarts your shell so `git` and `gh` go through gitnext. Restart any other open terminals and coding agent sessions too.
 
 Requires macOS or Linux, git, and Node ≥ 20 or Bun. The GitHub CLI (`gh`) is optional and enables the pull request commands.
 

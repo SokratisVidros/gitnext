@@ -264,7 +264,7 @@ export function printInstallSummary({ runtime, proxies, rcFiles, restartShell }:
   p.log.success(`Runtime: ${tilde(runtime)}`);
   p.log.success(`Proxies: ${proxies.map(tilde).join(", ")}`);
   if (rcFiles.length) p.log.info(`Added ${tilde(proxyDir())} to PATH in ${rcFiles.map(tilde).join(", ")}`);
-  if (restartShell) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}.`);
+  if (restartShell) p.log.warn(`Run ${pc.cyan("exec $SHELL")} so this shell uses the proxies in ${tilde(proxyDir())}. Restart open coding agent sessions too.`);
 }
 
 /** Only files gitnext wrote are ever deleted. */
